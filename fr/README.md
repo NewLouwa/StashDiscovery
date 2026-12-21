@@ -1,19 +1,33 @@
-# Stash Discovery 0.7.1
+# Stash Discovery 0.8.0
 
 [English](../README.md)
 
 Carrousels personnalisés, scènes similaires, tirage pondéré et bilan de visionnage pour Stash. Si le suivi d’activité est actif, le lecteur web natif compte une vue après cinq minutes ou à 80 % pour une vidéo plus courte. Le journal de sessions facultatif est commun à toute l’instance et désactivé par défaut.
 
+## Wrapped
+
+Retrouve tes tags, acteurs et studios préférés, ton temps de visionnage et l’évolution de tes goûts dans un bilan animé.
+
+![Wrapped en français avec trois classements, temps de visionnage et évolution des goûts](../docs/wrapped-fr.gif)
+
+*Démonstration accélérée sur 24 scènes fictives dans un Stash Docker isolé.*
+
+Ouvre **Discovery → Bilan → Lancer mon bilan**. Utilise les flèches, un balayage horizontal ou les boutons. Espace met en pause et Échap ferme le bilan. Si la réduction des animations est active, le bilan démarre en pause.
+
+Le temps et les trois tops 10 suivent la période sélectionnée. L’historique utilise le temps cumulé et les scores d’affinité. Les périodes du journal utilisent le temps enregistré. Le graphique de rythme compte les lectures datées par intervalle UTC. Les tendances comparent les deux moitiés de la plage de dates observée. Elles montrent jusqu’à quatre entrées par catégorie selon leur part la plus élevée. Seules les lectures renseignées pour cette catégorie entrent dans le dénominateur. Les acteurs se partagent le poids d’une lecture. Plusieurs tags peuvent chacun recevoir le poids complet.
+
+Les dates historiques sont estimées à partir des trois dernières dates par scène, dans la limite du nombre de lectures qualifiées. Le journal utilise les jours des sessions qualifiées. Sans données dans les deux moitiés, la comparaison correspondante est omise.
+
 ## Installation et mise à jour
 
-1. Dans **Paramètres → Plugins → Plugins disponibles**, ajoute une seule fois la source **NewLouwa**. Laisse le chemin local vide pour conserver le dossier d’installation par défaut.
+1. Dans **Paramètres → Plugins → Plugins disponibles**, ajoute une seule fois la source **NewLouwa**. Si la source existe déjà, conserve son chemin local.
 
    `https://newlouwa.github.io/Stash-Plugins/index.yml`
 
 2. Sélectionne **Stash Discovery** et installe-le. Pour les mises à jour, recherche les nouvelles versions depuis la même source et sélectionne Discovery.
 3. Actualise le navigateur, ouvre **Discovery** dans la grille des catégories et sélectionne **Français** dans **Language**.
 
-**Installation manuelle de secours** — Extrais [discovery-0.7.1.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.7.1/discovery-0.7.1.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
+**Installation manuelle de secours** — Extrais [discovery-0.8.0.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.8.0/discovery-0.8.0.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
 
 L’enregistrement des sessions nécessite `python3` avec le module standard sqlite3 sur le serveur Stash. Les deux sont inclus dans l’image Docker officielle Stash v0.32.1 testée. L’enregistrement est désactivé par défaut.
 
@@ -99,4 +113,4 @@ Le passage à la v0.4 recharge les fiches une fois. L’accueil et Discovery syn
 
 Sur trois vidéos synthétiques, vérification du lecteur, des filtres du widget, de la recherche, du français, du maintien des rubriques natives et de la largeur mobile de 390 px. Test séparé de la page Discovery dans Edge avec Stash 0.32.1 et 100 000 fiches SQLite sans fichiers, via GraphQL réel. Premier chargement en 20,01 s. Deux réouvertures avec premières cartes en 1,09 et 0,90 s, synchronisations en 7,60 et 6,87 s. Après ajout, suppression, changement de titre, renommage de tag et lecture, deux fiches détaillées rechargées. Le test de lecture tournait également sur la machine. Ces mesures ne prédisent pas le délai sur un autre serveur.
 
-Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs`.
+Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs`.

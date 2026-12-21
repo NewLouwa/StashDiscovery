@@ -29,7 +29,15 @@ def operation(args, db_path=DB):
                               THEN 0.8*duration ELSE 300 END THEN 1 ELSE 0 END)
                 FROM sessions WHERE started >= ? GROUP BY scene
             """, (now - days * DAY,))
-            return {"items": list(rows)}
+            result = {"items": list(rows)}
+            if args.get("timeline") is True:
+                result["dates"] = list(db.execute("""
+                    SELECT scene, CAST(started / 86400 AS INTEGER), COUNT(*)
+                    FROM sessions WHERE started >= ? AND seconds >=
+                      CASE WHEN duration < 300 THEN 0.8*duration ELSE 300 END
+                    GROUP BY 1, 2
+                """, (now - days * DAY,)))
+            return result
         finally:
             db.close()
     if action != "record":

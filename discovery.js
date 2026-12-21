@@ -206,9 +206,51 @@
     return pool.find(x=>(r-=1+x.score)<0) || pool.at(-1);
   }
 
+  function recapTop(bucket,i){
+    return [...bucket.values()].filter(x=>x.score>0).sort((a,b)=>b.score-a.score||
+      (i===2?b.x.librarySize-a.x.librarySize||a.x.name.localeCompare(b.x.name):a.x.id.localeCompare(b.x.id))).slice(0,10);
+  }
+  // Estimate dates only, never assign historical cumulative seconds to a month.
+  function timeline(rows,journal=null){
+    const events=[];
+    if(journal){
+      const lookup=new Map(rows.map(r=>[r.id,r]));
+      for(const [id,day,n] of journal)if(lookup.has(id)&&n>0)events.push([lookup.get(id),day,n]);
+    }else{
+      for(const r of rows)if(r.play_count>0)
+        for(const ms of (r.dates||[]).slice(0,Math.min(3,r.play_count)))
+          if(Number.isFinite(ms))events.push([r,Math.floor(ms/86400000),1]);
+    }
+    if(!events.length)return null;
+    let first=Infinity,last=-Infinity;
+    for(const [,day] of events){first=Math.min(first,day);last=Math.max(last,day)}
+    if(first===last)return null;
+    const mid=Math.floor((first+last)/2),counts=[0,0],maps=kinds.map(()=>new Map()),totals=kinds.map(()=>[0,0]);
+    const bars=Array(Math.min(12,last-first+1)).fill(0);
+    for(const [r,day,n] of events){
+      const side=Number(day>mid);counts[side]+=n;
+      bars[Math.floor((day-first)*bars.length/(last-first+1))]+=n;
+      kinds.forEach((k,i)=>{
+        const members=r[k]||[];
+        if(!members.length)return;
+        totals[i][side]+=n;
+        for(const x of members){
+          if(!maps[i].has(x.id))maps[i].set(x.id,{name:x.name,v:[0,0]});
+          maps[i].get(x.id).v[side]+=n/(i===1?members.length:1);
+        }
+      });
+    }
+    const changes=maps.map((map,i)=>{
+      const [a,b]=totals[i];
+      if(!a||!b)return [];
+      return [...map.values()].map(({name,v})=>({name,from:100*v[0]/a,to:100*v[1]/b}))
+        .sort((a,b)=>Math.max(b.from,b.to)-Math.max(a.from,a.to)||b.to-a.to).slice(0,4);
+    });
+    return {first,last,mid,counts,changes,totals,bars};
+  }
   const api = globalThis.PluginApi;
   if (!api) {
-    if (typeof module !== "undefined") module.exports={qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor};
+    if (typeof module !== "undefined") module.exports={qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline};
     return;
   }
   function attachTracker(event){
@@ -291,12 +333,100 @@
       "Facultatif. Sur les fiches vidéo, enregistre sur ce serveur l’identifiant de scène, les horaires et les durées. Données communes aux utilisateurs de ce Stash. Bilans sur 400 jours au maximum. Désactiver arrête les envois et conserve les données précédentes.")),
       failure&&h("p",{role:"alert"},t("Check browser storage and session service.","Vérifie le stockage du navigateur et le service de sessions.")));
   }
+  function Wrapped({stats,rows,days,dates,t,lang,close}){
+    const ref=api.React.useRef(null),touch=api.React.useRef(null);
+    const reduced=useMemo(()=>window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,[]);
+    const [index,go]=useState(0),[paused,pause]=useState(!!reduced);
+    const [model]=useState(()=>({tops:stats.buckets.map(recapTop),line:timeline(rows,days?dates||[]:null),stats}));
+    const {tops,line}=model;
+    const {total,plays,seconds}=model.stats;
+    const names=["Tags",t("Performers","Acteurs"),"Studios"];
+    const pages=["intro","time",0,1,2,"pulse",...(line?line.changes.map((v,i)=>v.length?i+3:null).filter(x=>x!==null):[]),"final"];
+    const page=pages[index],end=page==="final",rank=typeof page==="number"&&page<3;
+    const themes=[["#281055","#deff54","#ff659f"],["#063936","#70ffe3","#cff442"],["#530f40","#ffb5ce","#ff7253"],["#18175d","#b6a4ff","#62f9ff"],["#461707","#ffbf6a","#ff785b"]];
+    const [bg,ink,alt]=themes[(typeof page==="number"?page%3+2:index)%5];
+    const label=days?days+t(" days · journal"," jours · journal"):t("Stash history","Historique Stash");
+    const fmt=n=>n.toLocaleString(lang,{maximumFractionDigits:1})+" %";
+    const date=d=>new Date(d*86400000).toLocaleDateString(lang,{day:"numeric",month:"short",year:"2-digit",timeZone:"UTC"});
+    const time=n=>n>=3600?Math.floor(n/3600)+" h "+String(Math.floor(n/60)%60).padStart(2,"0"):Math.floor(n/60)+" min "+Math.floor(n%60)+" s";
+    const step=n=>go(v=>Math.max(0,Math.min(pages.length-1,v+n)));
+    useEffect(()=>{
+      const el=ref.current;el.showModal();
+      const hide=()=>{if(document.hidden)pause(true)};
+      document.addEventListener("visibilitychange",hide);
+      return ()=>{el.close();document.removeEventListener("visibilitychange",hide)};
+    },[]);
+    useEffect(()=>{ref.current.scrollTop=0},[index]);
+    const art=h("svg",{className:"sw-art",viewBox:"-250 -250 500 500","aria-hidden":true},
+      page==="time"||page===1||page===4?Array.from({length:60},(_,i)=>h("line",{key:i,x1:0,x2:0,y1:97+36*Math.sin(i*Math.PI/6),y2:i%5?175:205,
+        stroke:i%5?ink:alt,strokeWidth:i%5?6:11,strokeLinecap:"round",transform:"rotate("+(i*6)+")"})):
+      end||page===2||page===5?Array.from({length:18},(_,i)=>h("ellipse",{key:i,cx:0,cy:80,rx:52,ry:125,
+        fill:"none",stroke:i%2?ink:alt,strokeWidth:5,transform:"rotate("+(20*i)+")"})):
+      Array.from({length:28},(_,i)=>h("rect",{key:i,x:-145+i*1.9,y:-185+i*2.7,width:290-i*3.8,height:370-i*5.4,rx:75+i*2,
+        fill:"none",stroke:i%4===0?alt:ink,strokeWidth:3.3,transform:"rotate("+(i*(5+index%4))+")"})));
+    const big=(v,cls="")=>h("div",{className:"sw-big "+cls},v);
+    const lead=v=>h("div",{className:"sw-lead"},v);
+    const note=v=>h("p",{className:"sw-note"},v);
+    const noData=t("More dated plays with metadata are needed for a comparison.","Il manque des lectures datées avec des métadonnées pour comparer.");
+    let content;
+    if(page==="intro")content=h(Fragment,null,lead(label),big(t("Your rewind","Ton récap")),
+      note(line?date(line.first)+" — "+date(line.last)+" · "+t("dated plays","lectures datées"):t("Your favorites in motion.","Tes favoris en mouvement.")));
+    else if(page==="time")content=h(Fragment,null,lead(t("Time spent watching","Temps de visionnage")),big(time(seconds),"sw-time"),
+      h("div",{className:"sw-sub"},total+t(" scenes"," scènes")+"  ·  "+plays+(days?t(" plays"," lectures"):t(" estimated plays"," lectures estimées"))),
+      note(t("Cumulative time on qualifying scenes, including partial plays.","Temps cumulé des scènes qualifiées, lectures partielles incluses.")));
+    else if(rank){
+      const top=tops[page],sum=top.reduce((s,x)=>s+x.score,0);
+      content=h(Fragment,null,lead(names[page]+"  /  TOP "+top.length),
+        top.length?big(top[0].x.name,"sw-winner"):note(t("No matching metadata.","Aucune métadonnée disponible.")),
+        h("div",{className:"sw-chart"},top.map(({x,score},i)=>h("div",{key:x.id,style:{"--i":i}},
+          h("b",null,String(i+1).padStart(2,"0")),h("span",null,x.name),h("strong",null,fmt(100*score/sum)),
+          h("i",{style:{width:(100*score/top[0].score)+"%"}})))),
+        note(days?t("Share of the displayed watch time scores.","Part des scores de temps affichés."):t("Share of the displayed affinity scores.","Part des scores d’affinité affichés.")));
+    }else if(page==="pulse")content=h(Fragment,null,lead(t("Your rhythm","Ton rythme")),
+      line?h(Fragment,null,big(line.counts[0]+line.counts[1],"sw-time"),h("div",{className:"sw-sub"},days?t("dated plays","lectures datées"):t("estimated dated plays","lectures datées estimées")),
+        h("div",{className:"sw-pulse"},line.bars.map((n,i)=>{
+          const edge=j=>line.first+Math.ceil(j*(line.last-line.first+1)/line.bars.length);
+          return h("div",{key:i,title:date(edge(i))+" – "+date(edge(i+1)-1),style:{height:(100*n/Math.max(...line.bars))+"%","--i":i}},h("b",null,n))})),
+      h("div",{className:"sw-range"},date(line.first),h("span",null,date(line.last))),
+      note(days?t("Qualifying sessions by time interval (UTC).","Sessions qualifiées par intervalle (UTC)."):t("Up to three recent dates per scene. Missing dates are excluded.","Jusqu’à trois dates récentes par scène. Dates manquantes exclues."))):note(noData));
+    else if(!end){
+      const i=page-3;
+      content=h(Fragment,null,lead(t("How your tastes changed","L’évolution de tes goûts")),big(names[i],"sw-winner"),
+        h("div",{className:"sw-periods"},[0,1].map(s=>h("div",{key:s},date(s?line.mid+1:line.first)+" – "+date(s?line.last:line.mid),
+          h("b",null,line.totals[i][s]+(line.totals[i][s]===1?t(" play"," lecture"):t(" plays"," lectures")))))),
+        line.changes[i].map(({name,from,to},j)=>h("div",{className:"sw-change",key:j,style:{"--i":j}},
+          h("div",{className:"sw-range"},h("strong",null,name),h("b",null,fmt(from)+" → "+fmt(to))),
+          [from,to].map((n,k)=>h("i",{key:k,style:{width:n+"%"}})))),
+        note((days?"":t("Estimated. ","Estimation. "))+t("Share of dated plays with this metadata in each period.","Part des lectures datées renseignées dans chaque période.")+(i===1?t(" Credit split by cast."," Poids partagé entre acteurs."):"")));
+    }else content=h(Fragment,null,lead(label),big(t("Your #1s","Tes nº 1"),"sw-winner"),
+      tops.map((a,i)=>a.length?h("div",{className:"sw-pick",key:i,style:{"--i":i}},h("small",null,names[i]),h("strong",null,a[0].x.name)):null),
+      note(time(seconds)+"  ·  "+total+t(" scenes"," scènes")));
+    const btn=(name,symbol,onClick,extra)=>h("button",{type:"button",title:name,"aria-label":name,onClick,...extra},symbol);
+    return h("dialog",{ref,className:"sd-wrapped"+(paused?" sw-paused":""),"aria-label":"Discovery Wrapped",
+      style:{"--bg":bg,"--ink":ink,"--alt":alt,"--sec":(rank?11:page==="intro"?5:8)+"s"},
+      onCancel:e=>{e.preventDefault();close()},
+      onKeyDown:e=>{
+        if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();step(e.key==="ArrowLeft"?-1:1)}
+        if(e.key===" "&&!end){e.preventDefault();pause(v=>!v)}
+      },
+      onTouchStart:e=>{touch.current=e.touches[0]},
+      onTouchEnd:e=>{const a=touch.current,b=e.changedTouches[0];if(a&&Math.abs(a.clientX-b.clientX)>Math.max(60,Math.abs(a.clientY-b.clientY)))step(a.clientX>b.clientX?1:-1)}},
+      h("header",null,h("div",{className:"sw-track"},pages.map((p,i)=>h("span",{key:i,className:i<index||end?"sw-done":""},
+        i===index&&!end&&h("i",{onAnimationEnd:()=>step(1)})))),
+        h("div",{className:"sw-brand"},"✳ DISCOVERY  /  WRAPPED",btn(t("Close","Fermer"),"×",close,{className:"sw-close"}))),
+      h("section",{key:index,className:"sw-stage"+(rank||typeof page==="number"||page==="pulse"?" sw-dense":""),"aria-live":"polite"},art,h("div",{className:"sw-copy"},content)),
+      h("footer",null,btn(t("Previous","Précédent"),"←",()=>step(-1),{disabled:index===0}),
+        end?btn(t("Replay","Revoir"),"↻ "+t("Replay","Revoir"),()=>{go(0);pause(false)}):
+        btn(paused?t("Play","Lire"):t("Pause","Pause"),paused?"▶":"Ⅱ",()=>pause(v=>!v),{className:"sw-play"}),
+        h("span",null,(index+1)+" / "+pages.length),btn(t("Next","Suivant"),"→",()=>step(1),{disabled:end,className:"sw-next"})));
+  }
   function Recap({rows,t,lang}){
+    const [show,open]=useState(false),[dates,setDates]=useState([]);
     const [days,period]=useState(0),[report,setReport]=useState(null);
     useEffect(()=>{
       if(!days)return;
       let live=true;
-      operation({action:"summary",days}).then(r=>{if(live)setReport(r.items)}).catch(()=>{if(live)setReport(false)});
+      operation({action:"summary",days,timeline:true}).then(r=>{if(live){setDates(r.dates||[]);setReport(r.items)}}).catch(()=>{if(live)setReport(false)});
       return ()=>{live=false};
     },[days]);
     const historic=!days;
@@ -339,13 +469,16 @@
         "Journal uniquement, à partir de l’activation. Classement par temps cumulé des scènes ayant une session qualifiée, réparti entre les acteurs.")),
       !historic&&!report?h("p",null,report===false?t("Journal unavailable","Journal indisponible"):t("Loading…","Chargement…")):
       !stats.total?h("p",null,t("No qualifying plays for this period.","Aucune lecture qualifiée pour cette période.")):
-      h(Fragment,null,h("div",{className:"sd-metrics"},
+      h(Fragment,null,
+        h("button",{type:"button",className:"sw-launch",onClick:()=>open(true)},
+          h("span",null,"✳  DISCOVERY WRAPPED"),h("strong",null,t("Play my recap","Lancer mon bilan")+"  ▶")),
+        show&&h(Wrapped,{stats,rows,days,dates,t,lang,close:()=>open(false)}),
+        h("div",{className:"sd-metrics"},
         metric(stats.total,t("Scenes","Scènes")),metric(stats.plays,t("Plays","Lectures")),
         metric(durationText(stats.seconds),t("Watch time","Temps de lecture")),
         metric(stats.short,t("Under five minutes","Moins de cinq minutes"))),
         h("div",{className:"sd-tops"},stats.buckets.map((bucket,i)=>{
-          const top=[...bucket.values()].filter(x=>x.score>0).sort((a,b)=>b.score-a.score||
-            (i===2?b.x.librarySize-a.x.librarySize||a.x.name.localeCompare(b.x.name):a.x.id.localeCompare(b.x.id))).slice(0,10);
+          const top=recapTop(bucket,i);
           const sum=top.reduce((n,x)=>n+x.score,0);
           return h("section",{key:i,"data-recap":kinds[i]},h("strong",null,labels[i]+" · Top 10"),
             h("ol",null,top.map(({x,count,score})=>h("li",{key:x.id},

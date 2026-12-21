@@ -1,19 +1,33 @@
-# Stash Discovery 0.7.1
+# Stash Discovery 0.8.0
 
 [Français](fr/README.md)
 
 Personalized Home carousels, similar scenes, weighted picks and a viewing recap for Stash. The native web player counts a play at five minutes, or 80% for shorter videos, when activity tracking is enabled. The optional session journal is shared across the instance and starts disabled.
 
+## Wrapped
+
+See your favorite tags, performers and studios, watch time and changing tastes in an animated recap.
+
+![Wrapped showing three rankings, watch time and changes in preferences](docs/wrapped-en.gif)
+
+*Accelerated demo using 24 fictional scenes in an isolated Stash Docker instance.*
+
+Open **Discovery → Recap → Play my recap**. Use arrow keys, horizontal swipes or buttons. Space pauses playback and Escape closes the recap. Reduced motion starts the recap paused.
+
+Time and all three top tens follow the selected period. Stash history uses cumulative time and affinity scores. Journal windows use recorded time. The rhythm chart counts dated plays by UTC interval. Trends compare the two halves of the observed date range, showing up to four entries per category by peak share. Only plays with metadata for that category count toward its denominator. Performers split credit equally. Each tag gets full credit.
+
+Historical dates are estimates using up to three recent dates per scene capped by qualifying play count. Journal dates use qualifying sessions. Comparisons without data on both sides are omitted.
+
 ## Install or update
 
-1. In **Settings → Plugins → Available Plugins**, add the **NewLouwa** source once. Leave the local path empty to keep the default installation folder.
+1. In **Settings → Plugins → Available Plugins**, add the **NewLouwa** source once. Keep the existing local path if the source is already configured.
 
    `https://newlouwa.github.io/Stash-Plugins/index.yml`
 
 2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
 3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
 
-**Manual fallback** — Extract [discovery-0.7.1.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.7.1/discovery-0.7.1.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+**Manual fallback** — Extract [discovery-0.8.0.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.8.0/discovery-0.8.0.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
 
 Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
 
@@ -99,4 +113,4 @@ Version 0.4 rebuilds old snapshots once. Home and Discovery sync cumulative play
 
 Three synthetic videos for playback, home filters, search, French, native sections and 390 px layout. Separately tested the Discovery page in Edge with Stash 0.32.1 and 100,000 metadata-only SQLite scenes over real GraphQL. Cold load 20.01 s. Two warm opens showed cards in 1.09 and 0.90 s and completed syncing in 7.60 and 6.87 s. Adding, removing, editing a title, renaming a tag and recording a play required two detail records. Playback tests ran on the same machine concurrently. Other servers may differ.
 
-Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs` from the plugin directory with Node 20+.
+Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs` from the plugin directory with Node 20+.
