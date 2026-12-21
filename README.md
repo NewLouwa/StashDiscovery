@@ -1,8 +1,22 @@
-# Stash Discovery 0.8.0
+# Stash Discovery 0.9.3
 
 [Français](fr/README.md)
 
 Personalized Home carousels, similar scenes, weighted picks and a viewing recap for Stash. The native web player counts a play at five minutes, or 80% for shorter videos, when activity tracking is enabled. The optional session journal is shared across the instance and starts disabled.
+
+## Similar scenes on scene pages
+
+In **Discovery → Settings → Active profile**, enable **Show similar scenes on scene pages**. This option starts off and is saved per profile in this browser. Below the player and details, native cards load in groups of twelve. Choose **Show more** for the next group. The grid uses the same ranking as **Similar scenes**, including profile exclusions and the playback filter. The current scene never appears. Sync starts as the grid approaches the viewport.
+
+## Ratings and O activity
+
+In **Settings → Profile weights**, adjust scene ratings (8/10 by default) and O weight (0/10 by default) separately. Zero disables a signal. Both use shared Stash data independently of play learning. **My tastes** shows how many rated scenes have metadata.
+
+Ratings above 50/100 favor the scene and matching features. Lower ratings reduce scores. Missing ratings and 50 are neutral. Three, four and five stars contribute 70%, 85% and 100% of the positive rating signal. Intermediate ratings are interpolated linearly between anchors. O totals are scaled by log(1 + total) relative to the category maximum after credit sharing. Wrapped keeps raw counts. Each O adds weight to tags and studio, with credit split among eligible performers. Exclusions take priority. Signal strength is bounded per category. Similar scenes use weighted intersection over weighted union. A low candidate rating can further reduce similarity. No overlap means no match. Direct ratings work even without metadata.
+
+**Recap → O activity** shows records, three rankings, hourly and weekday habits, a calendar and monthly favorites. Choose a year for an annual O recap. With all dates selected the calendar and monthly leaders use the latest year with dated events. Uncheck the O option to leave these slides out of the full history recap. Journal periods exclude them. Pages advance after ten seconds except for the final card. The music button enables an optional local soundtrack.
+
+Discovery reads scene counters and O dates directly from Stash. Insights is optional. O events never create plays. Undated counts appear only in overall totals and rankings. Dates use local time and weeks start on Monday. A streak can end today or yesterday. Ratings and O data stay in memory and are excluded from Discovery’s IndexedDB cache.
 
 ## Wrapped
 
@@ -27,7 +41,7 @@ Historical dates are estimates using up to three recent dates per scene capped b
 2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
 3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
 
-**Manual fallback** — Extract [discovery-0.8.0.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.8.0/discovery-0.8.0.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+**Manual fallback** — Extract [discovery-0.9.3.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.3/discovery-0.9.3.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
 
 Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
 
@@ -47,11 +61,11 @@ Four carousels appear on Home. The first always combines weighted tags and perfo
 
 In Discovery, **Recommendations** filters by title or ID. Expand Why this scene? for match reasons. **Similar scenes** compares a reference video. **My tastes** displays top ten weights and gender controls. **Settings** groups profiles, ranking weights, favorites, exclusions and cache controls.
 
-- **Mixed** is the default, including after upgrading a profile with no saved mode. It combines the top ten tags and top ten performers using your profile weights.
-- **Weighted tags** uses the top ten tags only for history. Preferred tags still add points.
+- **Mixed** is the default, including after upgrading a profile with no saved mode. It combines all eligible tags and performers using your profile weights.
+- **Weighted tags** uses all eligible tags for history. Preferred tags still add points.
 - **Classic** scores all enabled categories including studios, as in 0.4.3. Similarity always uses the separate metadata comparison below.
 
-Each tag receives the viewing signal described below. Each video’s performer signal is split equally among its eligible performers. Each top ten is normalized separately to 100%. These shares describe viewing affinity, not a probability. Matching shares add up within each category. Manual favorites add four points per matching entry in enabled scoring categories, then category weights apply. The studio carousel selects studios using favorites and viewing history even in mixed and tag modes. The selected ranking determines video order within all three carousels.
+View weight is adjustable per profile and defaults to 5/10. All eligible entries contribute. Only the displayed top tens are limited. Performers split credit. Excluded scenes contribute nothing. Within each category and signal, divide by the largest absolute value and multiply by the profile weight divided by ten. Ratings use v / (1 + |v|) after aggregation and O uses log(1 + total). Views include coverage and recency. Each carousel ranks groups by the sum of all three signals after manual favorites.
 
 In Discovery, open **My tastes** to see the lists or ignore any combination of Stash gender values. No gender is ignored initially. Unknown is a separate option. Ignored performers receive no weight in ranking, similarity or performer selection. They remain searchable and their scenes remain eligible. Explicit exclusions still block scenes. Gender metadata is read from Stash and stored with the local dictionary.
 
@@ -85,8 +99,8 @@ Existing 0.1 profiles keep their saved settings. **Profile weights** applies to 
 
 Open **Preferences and exclusions**, choose a category and search by name. Up to 100 matches appear at a time. Prefer or exclude individual entries. The cards list matches by category and distinguish your choices from playback signals.
 
-- **Classic** gives four points per preferred match. With play history on, each scene contributes up to three plays to each of its tags, performers and studio. Within each category, divide each total by the category maximum and sum the matching values, capped at three points per category. Multiply each category score by its weight, sum and divide by five. A played scene may influence its own score. **Zero plays only** hides played scenes while retaining their signals. Both playback controls require counters.
-- **Similar to** accepts a title or ID search (first 100 results). You can also choose **More like this**. For each enabled category present on the source, divide the number of shared entries by the number of distinct entries across both scenes. The displayed percentage is the weighted mean. A missing candidate category scores zero. Exclude the source and scenes without overlap. Preferences and playback do not boost similarity. Exclusions and zero-play filtering still apply.
+- **Classic** gives four points per preferred match. With play history on, each scene contributes up to three plays to each of its tags, performers and studio. Within each category, divide each total by the category maximum and sum the matching values, capped at the view weight divided by ten per category. Multiply each category score by its weight, sum and divide by five. A played scene may influence its own score. **Zero plays only** hides played scenes while retaining their signals. Both playback controls require counters.
+- **Similar to** accepts a title or ID search (first 100 results). You can also choose **More like this**. For each enabled category present on the source, divide the combined weight of shared entries by the combined weight of distinct entries across both scenes. The displayed percentage is the weighted mean. A missing candidate category scores zero. Exclude the source and scenes without overlap. Preferences and playback do not boost similarity. Exclusions and zero-play filtering still apply.
 - **Surprise me** draws with weight 1 + score and avoids immediate repeats when possible.
 
 ## Local cache
@@ -113,4 +127,4 @@ Version 0.4 rebuilds old snapshots once. Home and Discovery sync cumulative play
 
 Three synthetic videos for playback, home filters, search, French, native sections and 390 px layout. Separately tested the Discovery page in Edge with Stash 0.32.1 and 100,000 metadata-only SQLite scenes over real GraphQL. Cold load 20.01 s. Two warm opens showed cards in 1.09 and 0.90 s and completed syncing in 7.60 and 6.87 s. Adding, removing, editing a title, renaming a tag and recording a play required two detail records. Playback tests ran on the same machine concurrently. Other servers may differ.
 
-Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs` from the plugin directory with Node 20+.
+Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs` from the plugin directory with Node 20+.

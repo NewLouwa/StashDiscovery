@@ -64,77 +64,176 @@
   }
 
   const allowed=(p,x)=>!p.ignoreGenders?.includes(x.gender||"UNKNOWN");
+  const viewLevel=p=>p.history?Math.max(0,Math.min(10,Number(p.viewWeight??5)||0))/10:0;
+  function normalize(groups,level,curve=v=>v){
+    for(const k of kinds){
+      const values=groups[k];
+      let peak=0;
+      for(const [id,raw] of values){
+        const value=curve(raw);
+        if(!value){values.delete(id);continue}
+        values.set(id,value);
+        peak=Math.max(peak,Math.abs(value));
+      }
+      for(const [id,v] of values)values.set(id,level*(v/peak));
+    }
+    return groups;
+  }
   function topWeights(rows,p,now=Date.now()){
-    const totals={tags:new Map(),performers:new Map()};
-    for(const k of Object.keys(totals)){
-      if(!p.history||!weight(p,k))continue;
-      const blocked=new Set(prefs(p,k).skip);
-      for(const row of rows){
-        const points=row.signal??signalFor(row,now);
-        if(!points)continue;
-        const ids=new Set();
-        for(const x of items(row,k)){
-          if(!blocked.has(x.id)&&(k!=="performers"||allowed(p,x)))ids.add(x.id);
-        }
+    const totals=Object.fromEntries(kinds.map(k=>[k,new Map()]));
+    if(!viewLevel(p))return totals;
+    const blocks=kinds.map(k=>new Set(prefs(p,k).skip));
+    for(const row of rows){
+      const points=row.signal??signalFor(row,now);
+      if(!points||kinds.some((k,i)=>items(row,k).some(x=>blocks[i].has(x.id))))continue;
+      for(const k of kinds){
+        if(!weight(p,k))continue;
+        const ids=new Set(items(row,k).filter(x=>k!=="performers"||allowed(p,x)).map(x=>x.id));
         for(const id of ids)totals[k].set(id,(totals[k].get(id)||0)+points/(k==="performers"?ids.size:1));
       }
-      const ten=[...totals[k]].sort((a,b)=>b[1]-a[1]||String(a[0]).localeCompare(String(b[0]))).slice(0,10);
-      const total=ten.reduce((sum,x)=>sum+x[1],0);
-      totals[k]=new Map(ten.map(([id,n])=>[id,n/total]));
     }
-    return totals;
+    return normalize(totals,viewLevel(p));
   }
   const used=(mode,k)=>mode==="classic"||k==="tags"||(mode==="mixed"&&k==="performers");
+  const ratingLevel=p=>Math.max(0,Math.min(10,Number(p.ratingWeight??8)||0))/10;
+  function ratingSignal(row){
+    const r=row?.rating100;
+    if(!Number.isFinite(r))return 0;
+    if(r<=50)return Math.max(-1,(r-50)/50);
+    if(r<60)return (r-50)*7/100;
+    return Math.min(1,(280+3*(r-60))/400);
+  }
+  function ratingWeights(rows,p){
+    const out=Object.fromEntries(kinds.map(k=>[k,new Map()]));
+    if(!ratingLevel(p))return out;
+    const blocks=kinds.map(k=>new Set(prefs(p,k).skip));
+    for(const row of rows){
+      const value=ratingSignal(row);
+      if(!value||kinds.some((k,i)=>items(row,k).some(x=>blocks[i].has(x.id))))continue;
+      for(const k of kinds){
+        if(!weight(p,k))continue;
+        const members=items(row,k).filter(x=>k!=="performers"||allowed(p,x));
+        for(const x of members)out[k].set(x.id,(out[k].get(x.id)||0)+value/(k==="performers"?members.length:1));
+      }
+    }
+    return normalize(out,ratingLevel(p),v=>v/(1+Math.abs(v)));
+  }
+  const oLevel=p=>Math.max(0,Math.min(10,Number(p.oWeight)||0))/10;
+  function oWeights(rows,p){
+    const out=Object.fromEntries(kinds.map(k=>[k,new Map()]));
+    if(!oLevel(p))return out;
+    const blocks=kinds.map(k=>new Set(prefs(p,k).skip));
+    for(const row of rows){
+      if(!(row.os>0)||!Number.isFinite(row.os)||kinds.some((k,i)=>items(row,k).some(x=>blocks[i].has(x.id))))continue;
+      for(const k of kinds){
+        if(!weight(p,k))continue;
+        const ids=items(row,k).filter(x=>k!=="performers"||allowed(p,x));
+        for(const x of ids)out[k].set(x.id,(out[k].get(x.id)||0)+row.os/(k==="performers"?ids.length:1));
+      }
+    }
+    return normalize(out,oLevel(p),Math.log1p);
+  }
+  const dayNumber=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000;
+  function oStats(rows,year=0,now=new Date()){
+    const today=dayNumber(now),start=today-(now.getDay()+6)%7;
+    const years=new Set(),calendar=new Map(),week=Array(7).fill(0),hours=Array(24).fill(0);
+    const buckets=()=>kinds.map(()=>new Map()),all=buckets(),months=Array.from({length:12},()=>({count:0,groups:buckets()}));
+    let total=0,scenes=0,qualified=0,seen=0,undated=0,thisWeek=0,lastWeek=0;
+    function credit(groups,row,n){
+      kinds.forEach((k,i)=>{
+        const members=items(row,k),m=groups[i];
+        for(const x of members){
+          if(!m.has(x.id))m.set(x.id,{x,score:0,count:0});
+          const e=m.get(x.id);e.score+=n/(i===1?members.length:1);e.count++;
+        }
+      });
+    }
+    for(const r of rows){
+      if(!r.os)continue;
+      const dates=r.oDates||[];
+      const missing=Math.max(0,r.os-dates.length);
+      let n=year?0:missing;
+      if(!year)undated+=missing;
+      for(const ms of dates){
+        const d=new Date(ms),y=d.getFullYear();years.add(y);
+        if(year&&y!==year)continue;
+        const day=dayNumber(d),month=months[d.getMonth()];
+        n++;calendar.set(day,(calendar.get(day)||0)+1);
+        hours[d.getHours()]++;week[(d.getDay()+6)%7]++;
+        month.count++;credit(month.groups,r,1);
+        if(day>=start&&day<=today)thisWeek++;
+        if(day>=start-7&&day<start)lastWeek++;
+      }
+      if(!n)continue;
+      total+=n;scenes++;credit(all,r,n);
+      if(r.play_count>0){qualified+=n;seen++}
+    }
+    const dates=[...calendar.keys()].sort((a,b)=>a-b);
+    let current=0,best=0,run=0,record=0,recordDate=null;
+    for(const day of dates){
+      run=calendar.has(day-1)?run+1:1;
+      best=Math.max(best,run);
+      if(calendar.get(day)>record){record=calendar.get(day);recordDate=day}
+      if(day===today||day===today-1)current=run;
+    }
+    return {years:[...years].sort((a,b)=>b-a),year,calendar,week,hours,total,scenes,qualified,seen,undated,thisWeek,lastWeek,
+      current,best,record,recordDate,active:dates.length,tops:all.map(recapTop),
+      months:months.map(m=>({count:m.count,leaders:m.groups.map((g,i)=>recapTop(g,i)[0]?.x.name)}))};
+  }
   function rank(rows, profile, seed, top) {
     const now=Date.now();
     const mode=seed?"classic":profile.mode||"classic";
-    if(mode!=="classic"&&!top)top=topWeights(rows,profile,now);
+    if(!seed&&!top)top=topWeights(rows,profile,now);
+    const boost=top?.boost||oWeights(rows,profile);
+    const ratings=top?.ratings||ratingWeights(rows,profile);
+    const feature=(k,id)=>Math.max(.15,1+(boost[k].get(id)||0)+(ratings[k].get(id)||0));
     const groups=kinds.map(k=>{
       const {likes,skip}=prefs(profile,k);
       const w=used(mode,k)?weight(profile,k):0;
-      const affinity=mode==="classic"?new Map():top[k]||new Map();
-      let peak=1;
-      if(mode==="classic"&&w && profile.history && !seed){
-        for(const row of rows){
-          const contribution=row.signal??signalFor(row,now);
-          if(!contribution) continue;
-          for(const x of items(row,k)){
-            if(k==="performers"&&!allowed(profile,x))continue;
-            const n=(affinity.get(x.id)||0)+contribution;
-            affinity.set(x.id,n);
-            peak=Math.max(peak,n);
-          }
-        }
-      }
-      return {k,w,liked:new Set(likes),blocked:new Set(skip),affinity,peak,
-        source:new Set(items(seed,k).filter(x=>k!=="performers"||allowed(profile,x)).map(x=>x.id))};
+      const affinity=top?.[k];
+      const source=new Set(items(seed,k).filter(x=>k!=="performers"||allowed(profile,x)).map(x=>x.id));
+      let sourceWeight=0;
+      for(const id of source)sourceWeight+=feature(k,id);
+      return {k,w,liked:new Set(likes),blocked:new Set(skip),affinity,
+        source,sourceWeight};
     });
     const result=[];
     scenes: for(const row of rows){
       if(row.id===seed?.id || (profile.unseen && row.play_count!==0)) continue;
       let total=0,denom=0;
-      for(const {k,w,liked,blocked,affinity,peak,source} of groups){
+      for(const {k,w,liked,blocked,affinity,source,sourceWeight} of groups){
         const values=items(row,k);
         let matches=0,points=0;
-        let size=0;
+        let size=0,bonus=0,plus=0,minus=0;
         for(const x of values){
           const {id}=x;
           if(blocked.has(id)) continue scenes;
           if(!w||(k==="performers"&&!allowed(profile,x))) continue;
-          size++;
-          if(seed) matches+=Number(source.has(id));
+          const extra=boost[k].get(id)||0;
+          if(seed){
+            const factor=feature(k,id);
+            size+=factor;
+            if(source.has(id))matches+=factor;
+          }
           else {
             matches+=Number(liked.has(id));
-            points+=(affinity.get(id)||0)/peak;
+            points+=(affinity.get(id)||0);
+            bonus=Math.max(bonus,extra);
+            const value=ratings[k].get(id)||0;
+            plus=Math.max(plus,value);minus=Math.min(minus,value);
           }
         }
         if(seed && source.size){
-          total+=w*matches/(source.size+size-matches);
+          total+=w*matches/(sourceWeight+size-matches);
           denom+=w;
-        } else if(!seed) total+=w*(4*matches+Math.min(3,points));
+        } else if(!seed) total+=w*(4*matches+Math.min(viewLevel(profile),points)+bonus+plus+minus);
       }
       if(seed && !total) continue;
-      result.push({row,score:seed?100*total/denom:total/defaults.tags});
+      const direct=ratingSignal(row)*ratingLevel(profile);
+      // Direct ratings never make unrelated items similar or override the unseen filter.
+      const score=seed?100*total/denom*(1+Math.min(0,direct)*.8):
+        Math.max(0,total/defaults.tags+direct*1.5)*(1+Math.min(0,direct)*.8);
+      result.push({row,score});
     }
     return result.sort((a,b)=>b.score-a.score);
   }
@@ -250,7 +349,7 @@
   }
   const api = globalThis.PluginApi;
   if (!api) {
-    if (typeof module !== "undefined") module.exports={qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline};
+    if (typeof module !== "undefined") module.exports={qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
     return;
   }
   function attachTracker(event){
@@ -333,7 +432,101 @@
       "Facultatif. Sur les fiches vidéo, enregistre sur ce serveur l’identifiant de scène, les horaires et les durées. Données communes aux utilisateurs de ce Stash. Bilans sur 400 jours au maximum. Désactiver arrête les envois et conserve les données précédentes.")),
       failure&&h("p",{role:"alert"},t("Check browser storage and session service.","Vérifie le stockage du navigateur et le service de sessions.")));
   }
-  function Wrapped({stats,rows,days,dates,t,lang,close}){
+  function OView({report:r,part,t,lang}){
+    const labels=["Tags",t("Performers","Acteurs"),"Studios"];
+    const fmt=n=>n.toLocaleString(lang,{maximumFractionDigits:2});
+    const day=n=>new Date(n*86400000).toLocaleDateString(lang,{timeZone:"UTC",day:"numeric",month:"short",year:"numeric"});
+    const header=title=>h("div",{className:"so-title"},title);
+    const frame=(title,...children)=>h("div",{className:"so-view","data-o":part},header(title),...children);
+    const cards=values=>h("div",{className:"so-grid"},values.map(([label,n])=>h("div",{key:label},h("strong",null,n),h("small",null,label))));
+    if(part==="summary")return frame(r.year?"O · "+r.year:t("O history","Historique des O"),
+      cards([[t("Total O","Total des O"),r.total],[t("Scenes","Scènes"),r.scenes],[t("Active days","Jours actifs"),r.active],
+        [t("O on qualifying scenes","O sur scènes qualifiées"),r.qualified],[t("Qualifying scenes with O","Scènes qualifiées avec O"),r.seen],
+        [t("Best streak (days)","Série record (jours)"),r.best],
+        [t("Daily record","Record quotidien")+(r.recordDate!==null?" · "+day(r.recordDate):""),r.record],
+        ...(!r.year||r.year===new Date().getFullYear()?[[t("Current streak (days)","Série actuelle (jours)"),r.current],
+          [t("This week","Cette semaine"),r.thisWeek],[t("Last week","Semaine précédente"),r.lastWeek]]:[])]),
+      h("p",null,t("Stash scene counters, independent of plays. Local time. Weeks begin Monday.","Compteurs Stash des scènes, indépendants des vues. Heure locale. Semaines à partir du lundi.")+
+        (r.undated?" "+r.undated+t(" undated O included in totals only."," O sans date inclus dans les cumuls uniquement."):"")));
+    if(part==="calendar"){
+      const year=r.year||r.years[0];if(!year)return null;
+      const start=Date.UTC(year,0,1)/86400000,end=Date.UTC(year+1,0,1)/86400000;
+      const offset=(new Date(start*86400000).getUTCDay()+6)%7;
+      const cells=Array.from({length:offset+end-start},(_,i)=>{
+        const d=start+i-offset,n=r.calendar.get(d)||0;
+        return h("span",{key:i,title:i<offset?"":day(d)+" · "+n+" O",style:{opacity:i<offset?0:n?.35+.65*Math.sqrt(n/r.record):.1}});
+      });
+      return frame(t("Active days","Jours actifs")+" · "+year,
+        h("div",{className:"so-year"},cells),
+        h("p",null,t("January to December · each column runs Monday to Sunday. Brighter days have more O.","Janvier à décembre · chaque colonne va du lundi au dimanche. Les jours les plus clairs ont le plus de O.")),
+        h("div",{className:"so-bars"},r.months.map((m,i)=>h("div",{key:i},
+          h("i",{style:{height:100*m.count/Math.max(1,...r.months.map(x=>x.count))+"%"}},h("b",null,m.count)),
+          h("small",null,new Date(year,i,1).toLocaleDateString(lang,{month:"narrow"}))))));
+    }
+    if(part==="hours"){
+      const bars=(values,labels)=>h("div",{className:"so-bars"},values.map((v,i)=>h("div",{key:i,title:labels[i]+" · "+v+" O"},
+        h("i",{style:{height:100*v/Math.max(...values,1)+"%"}},v>0&&h("b",null,v)),
+        h("small",null,values.length===24&&i%3?"":labels[i]))));
+      return frame(t("O by weekday and hour","O par jour et par heure"),
+        bars(r.week,Array.from({length:7},(_,i)=>new Date(2024,0,i+1).toLocaleDateString(lang,{weekday:"short"}))),
+        bars(r.hours,Array.from({length:24},(_,i)=>i+"h")),h("p",null,t("Local hour · dated O only","Heure locale · O datés uniquement")));
+    }
+    if(part==="months")return frame(t("Monthly favorites","Favoris par mois")+" · "+r.year,
+      h("div",{className:"so-months"},[h("b",{key:"month"},t("Month","Mois")),...labels.map(n=>h("b",{key:n},n))],
+        r.months.map((m,i)=>h(Fragment,{key:i},
+          h("span",null,new Date(r.year,i,1).toLocaleDateString(lang,{month:"short"})+" · "+m.count),
+          ...m.leaders.map((name,j)=>h("span",{key:j},name||"—"))))),
+      h("p",null,t("Dated O per month and the leading name in each category.","O datés par mois et premier nom de chaque catégorie.")));
+    const i=Number(part.slice(-1)),a=r.tops[i];
+    return frame(labels[i]+" · Top "+a.length+" · O",
+      a.length?h("div",{className:"sw-chart"},a.map(({x,score},j)=>h("div",{key:x.id,style:{"--i":j}},
+        h("b",null,j+1),h("span",null,x.name),h("strong",null,fmt(score)),
+        h("i",{style:{width:100*score/a[0].score+"%"}})))):h("p",null,t("No matching metadata.","Aucune métadonnée disponible.")),
+      h("p",null,i===1?t("Each O is divided equally between credited performers.","Chaque O est partagé entre les acteurs de la scène."):
+        t("Each matching entry gets one point per O.","Chaque entrée associée reçoit un point par O.")));
+  }
+  function OPanel({report,annual,year,setYear,t,lang,launch}){
+    const [part,select]=useState("summary");
+    if(!report.total)return h("p",null,t("No O recorded on scenes.","Aucun O enregistré sur les scènes."));
+    const selected=year?annual:report;
+    const series=["calendar","months"].includes(part);
+    return h("section",{className:"so-panel"},
+      h("div",{className:"sd-line"},h("h3",null,t("O activity","Activité O")),
+        h("select",{className:"form-control so-select","aria-label":t("O period","Période des O"),value:year,
+          onChange:e=>setYear(+e.target.value)},option(0,t("All dates","Toutes les dates")),...report.years.map(y=>option(y,y))),
+        h("button",{type:"button",className:"btn btn-primary so-launch",onClick:()=>launch("only")},t("Play O recap","Lancer le bilan O")+" ▶")),
+      h("div",{className:"so-tabs"},[["summary",t("Records","Records")],["top0","Tags"],["top1",t("Performers","Acteurs")],["top2","Studios"],
+        ...(report.years.length?[["calendar",t("Calendar","Calendrier")],["hours",t("Habits","Habitudes")],["months",t("By month","Par mois")]]:[])].map(([key,title])=>
+        h("button",{key,type:"button","aria-pressed":key===part,onClick:()=>select(key)},title))),
+      h(OView,{part,report:series?annual:selected,t,lang}));
+  }
+  // A local 96 BPM loop. Four bars fit a ten-second story page.
+  function scorePlayer(){
+    const ctx=new AudioContext(),master=ctx.createGain();
+    master.gain.value=.16;master.connect(ctx.destination);
+    const chords=[[38,57,60,65,69],[34,53,57,62,65],[41,57,60,64,69],[36,55,60,62,64]];
+    function note(at,midi,volume,duration,type="sine"){
+      const osc=ctx.createOscillator(),gain=ctx.createGain();
+      osc.type=type;osc.frequency.value=440*2**((midi-69)/12);
+      gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(volume,at+.035);
+      gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
+      osc.connect(gain);gain.connect(master);osc.start(at);osc.stop(at+duration+.01);
+    }
+    let next=ctx.currentTime+.06,idx=0;
+    const schedule=()=>{
+      if(next<ctx.currentTime)next=ctx.currentTime+.05;
+      while(next<ctx.currentTime+.45){
+        const c=chords[idx%4];
+        c.slice(1).forEach((m,j)=>note(next+j*.024,m,.26,3.8));
+        note(next,c[0],.57,1.9);note(next+1.25,c[0],.35,1.2);
+        [3,4,2,1].forEach((k,j)=>note(next+[0,.469,.938,1.875][j],c[k]+(idx%8<4?12:0),.15,1.15,"triangle"));
+        next+=2.5;idx++;
+      }
+    };
+    schedule();const timer=setInterval(schedule,180);
+    return {set:playing=>playing?ctx.resume():ctx.suspend(),stop:()=>{clearInterval(timer);ctx.close()}};
+  }
+  function Wrapped({stats,rows,days,dates,t,lang,close,os,annual,only}){
     const ref=api.React.useRef(null),touch=api.React.useRef(null);
     const reduced=useMemo(()=>window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,[]);
     const [index,go]=useState(0),[paused,pause]=useState(!!reduced);
@@ -341,7 +534,9 @@
     const {tops,line}=model;
     const {total,plays,seconds}=model.stats;
     const names=["Tags",t("Performers","Acteurs"),"Studios"];
-    const pages=["intro","time",0,1,2,"pulse",...(line?line.changes.map((v,i)=>v.length?i+3:null).filter(x=>x!==null):[]),"final"];
+    const oPages=os?.total?["summary","top0","top1","top2",...(os.years.length?["calendar","hours","months"]:[])]:[];
+    const pages=only?[...oPages,"final"]:["intro","time",0,1,2,"pulse",...(line?line.changes.map((v,i)=>v.length?i+3:null).filter(x=>x!==null):[]),...oPages,"final"];
+    const [music,sound]=useState(false),player=api.React.useRef(null);
     const page=pages[index],end=page==="final",rank=typeof page==="number"&&page<3;
     const themes=[["#281055","#deff54","#ff659f"],["#063936","#70ffe3","#cff442"],["#530f40","#ffb5ce","#ff7253"],["#18175d","#b6a4ff","#62f9ff"],["#461707","#ffbf6a","#ff785b"]];
     const [bg,ink,alt]=themes[(typeof page==="number"?page%3+2:index)%5];
@@ -349,6 +544,8 @@
     const fmt=n=>n.toLocaleString(lang,{maximumFractionDigits:1})+" %";
     const date=d=>new Date(d*86400000).toLocaleDateString(lang,{day:"numeric",month:"short",year:"2-digit",timeZone:"UTC"});
     const time=n=>n>=3600?Math.floor(n/3600)+" h "+String(Math.floor(n/60)%60).padStart(2,"0"):Math.floor(n/60)+" min "+Math.floor(n%60)+" s";
+    useEffect(()=>()=>{player.current?.stop();player.current=null},[]);
+    useEffect(()=>{player.current?.set(music&&!paused&&!end)},[music,paused,end]);
     const step=n=>go(v=>Math.max(0,Math.min(pages.length-1,v+n)));
     useEffect(()=>{
       const el=ref.current;el.showModal();
@@ -369,7 +566,11 @@
     const note=v=>h("p",{className:"sw-note"},v);
     const noData=t("More dated plays with metadata are needed for a comparison.","Il manque des lectures datées avec des métadonnées pour comparer.");
     let content;
-    if(page==="intro")content=h(Fragment,null,lead(label),big(t("Your rewind","Ton récap")),
+    if(oPages.includes(page))content=h(OView,{report:["calendar","months"].includes(page)?annual:os,part:page,t,lang});
+    else if(only&&end)content=h(Fragment,null,lead("O  /  "+(os.year||t("All dates","Toutes les dates"))),big(t("Your #1s","Tes nº 1"),"sw-winner"),
+      os.tops.map((a,i)=>a.length?h("div",{className:"sw-pick",key:i,style:{"--i":i}},h("small",null,names[i]),h("strong",null,a[0].x.name)):null),
+      note(os.total+" O · "+os.scenes+t(" scenes"," scènes")));
+    else if(page==="intro")content=h(Fragment,null,lead(label),big(t("Your rewind","Ton récap")),
       note(line?date(line.first)+" — "+date(line.last)+" · "+t("dated plays","lectures datées"):t("Your favorites in motion.","Tes favoris en mouvement.")));
     else if(page==="time")content=h(Fragment,null,lead(t("Time spent watching","Temps de visionnage")),big(time(seconds),"sw-time"),
       h("div",{className:"sw-sub"},total+t(" scenes"," scènes")+"  ·  "+plays+(days?t(" plays"," lectures"):t(" estimated plays"," lectures estimées"))),
@@ -403,7 +604,7 @@
       note(time(seconds)+"  ·  "+total+t(" scenes"," scènes")));
     const btn=(name,symbol,onClick,extra)=>h("button",{type:"button",title:name,"aria-label":name,onClick,...extra},symbol);
     return h("dialog",{ref,className:"sd-wrapped"+(paused?" sw-paused":""),"aria-label":"Discovery Wrapped",
-      style:{"--bg":bg,"--ink":ink,"--alt":alt,"--sec":(rank?11:page==="intro"?5:8)+"s"},
+      style:{"--bg":bg,"--ink":ink,"--alt":alt,"--sec":"10s"},
       onCancel:e=>{e.preventDefault();close()},
       onKeyDown:e=>{
         if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();step(e.key==="ArrowLeft"?-1:1)}
@@ -414,13 +615,20 @@
       h("header",null,h("div",{className:"sw-track"},pages.map((p,i)=>h("span",{key:i,className:i<index||end?"sw-done":""},
         i===index&&!end&&h("i",{onAnimationEnd:()=>step(1)})))),
         h("div",{className:"sw-brand"},"✳ DISCOVERY  /  WRAPPED",btn(t("Close","Fermer"),"×",close,{className:"sw-close"}))),
-      h("section",{key:index,className:"sw-stage"+(rank||typeof page==="number"||page==="pulse"?" sw-dense":""),"aria-live":"polite"},art,h("div",{className:"sw-copy"},content)),
+      h("section",{key:index,className:"sw-stage"+(rank||typeof page==="number"||page==="pulse"||oPages.includes(page)?" sw-dense":""),"aria-live":"polite"},art,h("div",{className:"sw-copy"},content)),
       h("footer",null,btn(t("Previous","Précédent"),"←",()=>step(-1),{disabled:index===0}),
         end?btn(t("Replay","Revoir"),"↻ "+t("Replay","Revoir"),()=>{go(0);pause(false)}):
         btn(paused?t("Play","Lire"):t("Pause","Pause"),paused?"▶":"Ⅱ",()=>pause(v=>!v),{className:"sw-play"}),
+        !end&&typeof AudioContext!=="undefined"&&btn(t("Music","Musique"),music?"♫":"♪",()=>{
+          if(!player.current)player.current=scorePlayer();
+          sound(v=>!v);
+        },{"aria-pressed":music,className:"sw-music"}),
         h("span",null,(index+1)+" / "+pages.length),btn(t("Next","Suivant"),"→",()=>step(1),{disabled:end,className:"sw-next"})));
   }
-  function Recap({rows,t,lang}){
+  function Recap({rows,t,lang,available}){
+    const [year,setYear]=useState(0),[include,setInclude]=useState(true);
+    const os=useMemo(()=>oStats(rows),[rows]);
+    const annual=useMemo(()=>oStats(rows,year||os.years[0]||new Date().getFullYear()),[rows,year,os]);
     const [show,open]=useState(false),[dates,setDates]=useState([]);
     const [days,period]=useState(0),[report,setReport]=useState(null);
     useEffect(()=>{
@@ -467,12 +675,17 @@
         "Historique commun avant filtres du profil. Vues estimées et temps cumulé. Les pourcentages indiquent la part de chaque score dans son top 10."):
         t("Recorded sessions only. Ranking by time for scenes with a qualifying session, split across performers. No historical backfill.",
         "Journal uniquement, à partir de l’activation. Classement par temps cumulé des scènes ayant une session qualifiée, réparti entre les acteurs.")),
+      historic&&available===false&&h("p",null,t("O history unavailable.","Historique des O indisponible.")),
+      historic&&!!available&&os.total>0&&stats.total>0&&h("label",null,h("input",{type:"checkbox",checked:include,onChange:e=>setInclude(e.target.checked)}),
+        t(" Include O activity in this recap"," Inclure l’activité O dans ce bilan")),
+      show&&h(Wrapped,{stats,rows,days,dates,t,lang,close:()=>open(false),only:show==="only",annual,
+        os:show==="only"?(year?annual:os):historic&&include?os:null}),
       !historic&&!report?h("p",null,report===false?t("Journal unavailable","Journal indisponible"):t("Loading…","Chargement…")):
       !stats.total?h("p",null,t("No qualifying plays for this period.","Aucune lecture qualifiée pour cette période.")):
       h(Fragment,null,
         h("button",{type:"button",className:"sw-launch",onClick:()=>open(true)},
           h("span",null,"✳  DISCOVERY WRAPPED"),h("strong",null,t("Play my recap","Lancer mon bilan")+"  ▶")),
-        show&&h(Wrapped,{stats,rows,days,dates,t,lang,close:()=>open(false)}),
+
         h("div",{className:"sd-metrics"},
         metric(stats.total,t("Scenes","Scènes")),metric(stats.plays,t("Plays","Lectures")),
         metric(durationText(stats.seconds),t("Watch time","Temps de lecture")),
@@ -486,6 +699,7 @@
               h("progress",{max:sum,value:score,"aria-label":x.name}),
               h("small",null,count+(count===1?t(" scene · "," scène · "):t(" scenes · "," scènes · "))+(historic?score.toFixed(3)+" pts":durationText(score)))))));
         }))),
+      historic&&available&&h(OPanel,{report:os,annual,year,setYear,t,lang,launch:open}),
       h(JournalControl,{t}));
   }
   const fresh=name=>({name,likes:[],skip:[],history:true,unseen:false});
@@ -529,7 +743,6 @@
           if(!map.has(ref))map.set(ref,{id:ref,name:names[k][ref],gender:k==="performers"?names.genders?.[ref]:undefined});
           const item=map.get(ref);
           if(k==="studios")item.librarySize=(item.librarySize||0)+1;
-          if(row.signal)item.affinity=(item.affinity||0)+row.signal;
           row[k].push(item);
         }
       });
@@ -564,15 +777,23 @@
         preview(previous);
       }catch{cached=null}
     }
-    let history=true,activity=true;
+    let history=true,activity=true,os=true,ratings=true;
     // Counters and deletions need not advance a scene timestamp.
     async function index(){
-      const {findScenes:r}=await query("findScenes(filter:{per_page:-1,sort:\"id\",direction:ASC}){count scenes{id updated_at "+(history?(activity?"play_count play_duration play_history":"play_count"):"")+"}}");
+      const {findScenes:r}=await query("findScenes(filter:{per_page:-1,sort:\"id\",direction:ASC}){count scenes{id updated_at "+(history?(activity?"play_count play_duration play_history":"play_count"):"")+(os?" o_counter o_history":"")+(ratings?" rating100":"")+"}}");
       if(r.scenes.length!==r.count || new Set(r.scenes.map(s=>s.id)).size!==r.count)throw Error("Incomplete index");
       return r.scenes;
     }
     let manifest;
-    try{manifest=await index()}catch(e){
+    try{
+      while(!manifest){
+        try{manifest=await index()}catch(err){
+          if(os&&/o_counter|o_history/.test(err.message)){os=false;continue}
+          if(ratings&&/rating100/.test(err.message)){ratings=false;continue}
+          throw err;
+        }
+      }
+    }catch(e){
       if(!/play_count|play_duration|play_history/.test(e.message))throw e;
       activity=false;
       try{manifest=await index()}catch(err){
@@ -626,8 +847,15 @@
     if(changed){
       try{await snapshot("write",JSON.stringify({schema:4,records,names,history}))}catch{storage=false}
     }
-    return {...(changed?materialize(records,names,history):previous),
-      fetched:pending.length,removed,counters,storage};
+    // Never persist O timestamps or counts in the shared IndexedDB snapshot.
+    const result=changed?materialize(records,names,history):previous;
+    const rows=result.rows.slice(),positions=new Map(rows.map((r,i)=>[r.id,i]));
+    for(const s of manifest)if(s.rating100!=null||s.o_counter||s.o_history?.length){
+      const oDates=(s.o_history||[]).map(Date.parse).filter(Number.isFinite);
+      const i=positions.get(s.id);
+      rows[i]={...rows[i],rating100:s.rating100,os:Math.max(oDates.length,s.o_counter||0),oDates};
+    }
+    return {...result,rows,os,ratings,fetched:pending.length,removed,counters,storage};
   }
   const tr=lang=>(en,fr)=>lang==="fr"?fr:en;
   const option=(id,label)=>h("option",{key:id,value:id},label);
@@ -701,7 +929,7 @@
   function useShelf(kind,p,list,top,mode){
     const [q,search]=useState(""),[selected,select]=useState("");
     const eligible=x=>kind!=="performers"||allowed(p,x);
-    const learned=x=>eligible(x)&&p.history&&weight(p,kind)?(mode!=="classic"&&top[kind]?top[kind].get(x.id):x.affinity)||0:0;
+    const learned=x=>eligible(x)&&weight(p,kind)?(top[kind].get(x.id)||0)+(top.boost[kind].get(x.id)||0)+(top.ratings[kind].get(x.id)||0):0;
     const groups=useMemo(()=>{
       const byId=new Map();
       for(const entry of list){
@@ -743,6 +971,60 @@
           url:route+"?"+new URLSearchParams({[kind]:active.x.id})
         }})));
   }
+  class RelatedBoundary extends api.React.Component {
+    state={failed:false};
+    static getDerivedStateFromError(){return {failed:true}}
+    render(){return this.state.failed?null:this.props.children}
+  }
+  function RelatedScenes({id}){
+    const [state,setState]=useState(read);
+    const p=state.profiles[state.index],t=tr(state.lang);
+    const [data,setData]=useState(null),[failed,fail]=useState(false);
+    const [limit,more]=useState(12),[attempt,retry]=useState(0);
+    const target=api.React.useRef(null);
+    useEffect(()=>{
+      const sync=e=>{if(!e.key||e.key===key)setState(read())};
+      window.addEventListener("storage",sync);
+      window.addEventListener("discovery-language",sync);
+      return ()=>{
+        window.removeEventListener("storage",sync);
+        window.removeEventListener("discovery-language",sync);
+      };
+    },[]);
+    useEffect(()=>{
+      setData(null);fail(false);more(12);
+      if(!p.sceneRelated)return;
+      const c=new AbortController();
+      const start=()=>library(c.signal,()=>{},()=>{},false).then(d=>{
+        if(!c.signal.aborted)setData(d);
+      }).catch(()=>{if(!c.signal.aborted)fail(true)});
+      let observer;
+      if(typeof IntersectionObserver==="undefined")start();
+      else {
+        observer=new IntersectionObserver(entries=>{
+          if(entries.some(entry=>entry.isIntersecting)){
+            observer.disconnect();start();
+          }
+        },{rootMargin:"400px"});
+        observer.observe(target.current);
+      }
+      return ()=>{observer?.disconnect();c.abort()};
+    },[p.sceneRelated,attempt,id]);
+    const matches=useMemo(()=>{
+      const seed=data?.rows.find(r=>r.id===id);
+      return seed?rank(data.rows,{...p,unseen:data.history&&p.unseen},seed):[];
+    },[data,p,id]);
+    if(!p.sceneRelated)return null;
+    const button=(label,fn)=>h("button",{type:"button",className:"btn btn-secondary btn-sm",onClick:fn},label);
+    const title=t("Similar scenes","Scènes similaires");
+    return h("section",{ref:target,className:"sd-scene-related","data-scene":id,"aria-label":title},
+      h("header",null,h("h4",null,title),
+        matches.length>limit?button(t("Show more","Afficher plus"),()=>more(n=>n+12)):null),
+      failed?button(t("Retry","Réessayer"),()=>retry(n=>n+1)):
+      !data?h("span",{className:"spinner-border spinner-border-sm",role:"status","aria-label":t("Loading","Chargement")}):
+      !matches.length?h("p",null,t("No similar scenes for this profile.","Aucune scène similaire pour ce profil.")):
+      h("div",{className:"sd-related-grid"},h(NativeCards,{rows:matches.slice(0,limit).map(entry=>entry.row)})));
+  }
   function Page({home=false}){
     const [state,set]=useState(read), [saved,save]=useState(true);
     const [busy,setBusy]=useState(true), [failed,fail]=useState(false);
@@ -780,7 +1062,7 @@
     const mixedPage=!home&&params.get("mixed")==="1";
     const mode=mixedPage?"mixed":p.mode||"mixed";
     const profile=useMemo(()=>({...p,mode,history:!!data?.history&&p.history,unseen:!!data?.history&&p.unseen}),[p,mode,data?.history]);
-    const top=useMemo(()=>topWeights(rows||[],profile),[rows,profile]);
+    const top=useMemo(()=>({...topWeights(rows||[],profile),boost:oWeights(rows||[],profile),ratings:ratingWeights(rows||[],profile)}),[rows,profile]);
     const [lastHome]=useState(readLast);
     const list=useMemo(()=>{
       const ranked=rank(rows||[],profile,seed,top);
@@ -821,27 +1103,32 @@
     const mixLabel=t("Mixed · tags + performers","Mixte · tags + acteurs");
     const modeField=mixedPage?h(ReactRouterDOM.Link,{to:route},mixLabel+" · "+t("Clear filter","Retirer le filtre")):field(t("Ranking","Classement"),mode,mode=>edit({mode}),[
       option("mixed",t("Mixed · tags + performers","Mixte · tags + acteurs")),
-      option("tags",t("Weighted tags · Top 10","Tags pondérés · Top 10")),
+      option("tags",t("Weighted tags","Tags pondérés")),
       option("classic",t("Classic · all categories","Classique · toutes catégories"))]);
     const genderOptions=[
       ["MALE","Male","Homme"],["FEMALE","Female","Femme"],
       ["TRANSGENDER_MALE","Trans man","Homme trans"],["TRANSGENDER_FEMALE","Trans woman","Femme trans"],
       ["INTERSEX","Intersex","Intersexe"],["NON_BINARY","Non-binary","Non binaire"],["UNKNOWN","Unspecified","Non renseigné"]];
     const ignored=p.ignoreGenders||[];
+    const rated=useMemo(()=>rows?.filter(r=>Number.isFinite(r.rating100))||[],[rows]);
     const settings=h("section",{className:"sd-panel sd-settings"},
-      h("h4",null,t("Top 10 weights and performer settings","Poids du top 10 et réglages des acteurs")),
+      h("h4",null,t("Scene ratings","Notes des scènes")),
+      h("p",{className:"so-rated"},rated.length+t(" rated scenes · "," scènes notées · ")+rated.filter(r=>kinds.some(k=>r[k].length)).length+
+        t(" with metadata · rating weight "," avec métadonnées · poids des notes ")+(p.ratingWeight??8)+"/10 · O "+(p.oWeight||0)+"/10 · "+t("Views ","Vues ")+(p.viewWeight??5)+"/10"),
+      h("p",null,t("These signals apply separately from the play weights below.","Ces signaux s’ajoutent séparément aux poids des lectures ci-dessous.")),
+      h("h4",null,t("Viewing scores and performer settings","Points de visionnage et réglages des acteurs")),
       h("p",null,t("Ignore these genders in performer scores. Videos remain eligible.","Ignorer ces genres dans le poids des acteurs. Les vidéos restent éligibles.")),
       line(...genderOptions.map(([id,en,fr])=>h("label",{key:id},
         h("input",{type:"checkbox",value:id,checked:ignored.includes(id),
           onChange:e=>edit({ignoreGenders:e.target.checked?[...ignored,id]:ignored.filter(v=>v!==id)})})," ",t(en,fr)))),
-      h("div",{className:"sd-tops"},["tags","performers"].map(k=>
+      h("div",{className:"sd-tops"},kinds.map(k=>
         h("section",{key:k,"data-top":k},h("strong",null,names[k]+" · Top 10"),
-          top[k].size?h("ol",null,[...top[k]].map(([id,n])=>h("li",{key:id},
-            h("div",null,h("span",null,data?.catalog[k].get(id)?.name),h("b",null,(100*n).toFixed(1)+" %")),
-            h("progress",{max:1,value:n,"aria-label":data?.catalog[k].get(id)?.name})))):
+          top[k].size?h("ol",null,[...top[k]].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([id,n])=>h("li",{key:id},
+            h("div",null,h("span",null,data?.catalog[k].get(id)?.name),h("b",null,n.toFixed(3)+" pt")),
+            h("progress",{max:viewLevel(profile),value:n,"aria-label":data?.catalog[k].get(id)?.name})))):
           h("p",null,t("No weighted history","Aucun historique pondéré"))))),
-      h("small",null,t("Shares within each top 10. Mixed ranking uses both lists. Classic ranking uses all categories.",
-        "Parts dans chaque top 10. Le mode mixte utilise les deux listes. Le mode classique utilise toutes les catégories.")));
+      h("small",null,t("Only the top ten viewing scores are displayed. All eligible entries contribute. Mixed uses tags and performers. Classic also uses studios.",
+        "Seuls les dix premiers scores de visionnage sont affichés. Tous les éléments admissibles comptent. Le mode mixte utilise les tags et les acteurs. Le mode classique ajoute les studios.")));
     if(home)return h("section",{className:"sd-page sd-home"},
       line(h("h3",null,t("Recommended for you","Recommandations pour toi")),
         h(ReactRouterDOM.Link,{to:route},t("Preferences","Préférences")+" · "+p.name)),
@@ -867,14 +1154,18 @@
         if(!weight(p,k)||(!seed&&!used(mode,k))) return null;
         const values=items(row,k).filter(x=>k!=="performers"||allowed(p,x));
         const hits=values.filter(x=>seed?items(seed,k).some(y=>y.id===x.id):prefs(p,k).likes.includes(x.id));
-        const learned=!seed && data.history && p.history ? values.filter(x=>mode==="classic"?x.affinity:top[k]?.has(x.id)):[];
+        const learned=!seed && data.history && p.history ? values.filter(x=>top[k]?.has(x.id)):[];
         const reason=(label,a)=>a.length?h("div",null,label+" · "+a.map(x=>x.name).join(", ")):null;
         return h(Fragment,{key:k},reason(names[k]+(seed?"":t(" · Preferred"," · Préférés")),hits),
-          reason(names[k]+t(" · History"," · Historique"),learned));
+          reason(names[k]+t(" · History"," · Historique"),learned),
+          reason(names[k]+t(" · Positive ratings"," · Bonnes notes"),values.filter(x=>top.ratings[k].get(x.id)>0&&(!seed||hits.includes(x)))),
+          reason(names[k]+t(" · Low ratings"," · Notes faibles"),values.filter(x=>top.ratings[k].get(x.id)<0&&(!seed||hits.includes(x)))),
+          reason(names[k]+" · O",values.filter(x=>top.boost[k].has(x.id)&&(!seed||hits.includes(x)))));
       });
       return h("article",{className:"sd-result",key:row.id},native,
         h("details",{className:"sd-text"},h("summary",null,t("Why this scene?","Pourquoi cette scène ?")),
           seed&&h("b",null,Math.round(score)+"% "+t("similarity","de similarité")),
+          ratingLevel(p)>0&&Number.isFinite(row.rating100)&&h("div",null,t("Scene rating","Note de la scène")+" · "+row.rating100+"/100"),
           reasons,!score&&t("Explore · no match","Exploration · aucune correspondance"),
           data.history&&h("small",null,t("Estimated plays","Lectures estimées")+" ("+
             (threshold(row.duration)<300?"≥ 80 %":"≥ 5 min")+") · "+row.play_count,
@@ -903,12 +1194,26 @@
           if(name)update({profiles:[...profiles,fresh(name)],index:profiles.length});
         }),button(t("Delete profile","Supprimer le profil"),()=>{
           if(window.confirm(t("Delete","Supprimer")+" "+p.name+" ?"))update({profiles:profiles.filter((_,i)=>i!==index),index:0});
-        },profiles.length===1),toggle("history",t("Learn from viewing","Apprendre de mes lectures")))),
+        },profiles.length===1),toggle("history",t("Learn from viewing","Apprendre de mes lectures")),
+        h("label",null,h("input",{type:"checkbox",checked:!!p.sceneRelated,onChange:e=>edit({sceneRelated:e.target.checked})}),
+          " ",t("Show similar scenes on scene pages","Afficher les scènes similaires sur les fiches vidéo")))),
       panel(t("Profile weights","Pondération du profil"),
         line(...kinds.map(k=>h("div",{key:k},field(names[k],weight(p,k),
           v=>edit({weights:{...p.weights,[k]:+v}}),
           Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))))),
-          button(t("Reset weights","Poids par défaut"),()=>edit({weights:defaults})))),
+          field(t("Rating weight","Poids des notes"),p.ratingWeight??8,v=>edit({ratingWeight:+v}),
+            Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
+          field(t("View weight","Poids des vues"),p.viewWeight??5,v=>edit({viewWeight:+v}),
+            Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
+          field(t("O weight","Poids des O"),p.oWeight||0,v=>edit({oWeight:+v}),
+            Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
+          button(t("Reset weights","Poids par défaut"),()=>edit({weights:defaults,viewWeight:5,oWeight:0,ratingWeight:8}))),
+        h("p",null,t("3 ★ = 70%, 4 ★ = 85%, 5 ★ = 100% of the rating bonus. Unrated and 2.5 ★ are neutral. Lower ratings reduce scores. Each additional O has less impact.",
+          "3 ★ = 70 %, 4 ★ = 85 %, 5 ★ = 100 % du bonus de note. Sans note ou à 2,5 ★, effet neutre. En dessous, le score baisse. Chaque O supplémentaire pèse un peu moins.")),
+        data.ratings===false&&h("p",null,t("Ratings unavailable.","Notes indisponibles.")),
+        h("p",null,t("O history is shared by this Stash instance. This independent weight boosts recommendations and weights matching features in similar scenes. It never counts as a play.",
+          "Les O proviennent de toute l’instance Stash. Ce poids indépendant renforce les recommandations et les critères communs aux scènes similaires. Il ne valide aucune vue.")),
+        data.os===false&&h("p",null,t("O history unavailable.","Historique des O indisponible."))),
       panel(t("Preferences and exclusions","Préférences et exclusions"),
         line(field(t("Category","Catégorie"),kind,k=>{setKind(k);filterTags("")},kinds.map(k=>option(k,names[k]))),
           input(t("Filter by name","Filtrer par nom"),filter,filterTags),
@@ -934,7 +1239,7 @@
       tabId!=="profile"&&(busy||failed||!data.storage)&&info,
       !saved&&h("p",{role:"alert"},t("Storage unavailable. Changes are temporary.","Stockage indisponible. Changements temporaires.")),
       !data.history&&h("p",null,t("Play counts unavailable","Compteurs de lecture indisponibles")),
-      tabId==="profile"?preferences:tabId==="recap"?h(Recap,{rows,t,lang}):tabId==="taste"?settings:h(Fragment,null,
+      tabId==="profile"?preferences:tabId==="recap"?h(Recap,{rows,t,lang,available:data.os}):tabId==="taste"?settings:h(Fragment,null,
         group&&h(ReactRouterDOM.Link,{to:route},(data.catalog[group].get(groupId)?.name||groupId)+" · "+t("Clear filter","Retirer le filtre")),
         toolbar,
         tabId==="similar"&&!seed?h("p",null,t("Choose a reference scene to compare tags, performers and studios.","Choisis une scène pour comparer les tags, les acteurs et les studios.")):
@@ -961,6 +1266,11 @@
         h("span",null,tr(lang)("Discovery","Découverte"))));
   }
   api.patch.after("FrontPage",(...args)=>h(Fragment,null,h(Page,{home:true}),args.at(-1)));
+  api.patch.after("ScenePage",(props,...args)=>{
+    const id=props?.scene?.id,original=args.at(-1);
+    if(!id)return original;
+    return h(Fragment,null,original,h(RelatedBoundary,{key:String(id)},h(RelatedScenes,{id:String(id)})));
+  });
   api.register.route(route,Page);
   api.patch.before("MainNavBar.MenuItems",props=>[{...props,children:h(Fragment,null,props.children,h(Menu))}]);
 })();

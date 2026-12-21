@@ -1,6 +1,6 @@
 name: Stash Discovery
 description: Explore similar scenes, personal recommendations and weighted random picks.
-version: 0.8.0
+version: 0.9.3
 exec:
   - python3
   - "{pluginDir}/sessions.py"

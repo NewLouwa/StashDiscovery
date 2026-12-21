@@ -15,7 +15,7 @@ test("mixed shelf respects profile filters, weights and empty history",()=>{
  const ids=options=>mixedList(rows,{...p,...options}).map(x=>x.row.id);
  assert.deepEqual(ids({unseen:true,weights:{performers:10,tags:1}}),[4,2,3]);
  assert.deepEqual(ids({ignoreGenders:["MALE"],unseen:true}),[3,4]);
- assert.deepEqual(ids({skip:[1]}),[2]);
+ assert.deepEqual(ids({skip:[1]}),[2,5]);
  assert.deepEqual(ids({history:false}),[2,3,4,5,1]);
  assert.deepEqual(ids({skip:[1,2,9]}),[]);
 });

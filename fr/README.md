@@ -1,8 +1,22 @@
-# Stash Discovery 0.8.0
+# Stash Discovery 0.9.3
 
 [English](../README.md)
 
 Carrousels personnalisés, scènes similaires, tirage pondéré et bilan de visionnage pour Stash. Si le suivi d’activité est actif, le lecteur web natif compte une vue après cinq minutes ou à 80 % pour une vidéo plus courte. Le journal de sessions facultatif est commun à toute l’instance et désactivé par défaut.
+
+## Scènes similaires sur les fiches vidéo
+
+Dans **Découverte → Réglages → Profil actif**, coche **Afficher les scènes similaires sur les fiches vidéo**. Ce réglage est désactivé par défaut et conservé dans ce navigateur pour chaque profil. Sous le lecteur et les détails, les cartes natives apparaissent par groupes de douze. **Afficher plus** ajoute le groupe suivant. La grille utilise le classement de **Scènes similaires**, les exclusions et le filtre de lecture du profil. La vidéo ouverte ne figure jamais dans les résultats. La synchronisation démarre à proximité de la grille.
+
+## Notes et O
+
+Dans **Réglages → Pondération du profil**, règle séparément les notes des scènes (8/10 par défaut) et les O (0/10 par défaut). Le niveau 0 désactive le signal. Les deux utilisent les données communes de Stash, indépendamment de l’apprentissage par lectures. **Mes goûts** indique combien de scènes notées ont des métadonnées.
+
+Les notes supérieures à 50/100 favorisent la scène et ses critères. Les notes inférieures les pénalisent. Une note de 50 ou une note absente est neutre. Les notes de 3, 4 et 5 étoiles apportent 70 %, 85 % et 100 % du signal positif. Les valeurs intermédiaires suivent une interpolation linéaire. Après partage, le bonus des O utilise log(1 + cumul) rapporté au maximum logarithmique de la catégorie. Le Wrapped conserve les nombres réels. Chaque O ajoute du poids aux tags et au studio. Les acteurs retenus se partagent la contribution. Les exclusions restent prioritaires. Le poids de chaque signal est plafonné par catégorie. Les éléments communs aux scènes similaires sont évalués avec une intersection et une union pondérées. Une note basse de la candidate réduit aussi le résultat. Sans critère commun, aucune similarité. La note directe fonctionne même sans métadonnées.
+
+**Bilan → Activité O** donne les records, les trois classements, les habitudes par heure et jour, le calendrier et les favoris mensuels. Choisis une année pour lancer un bilan O annuel. Le calendrier et les favoris mensuels présentent la dernière année avec des dates si aucune année n’est sélectionnée. L’historique complet inclut les O dans le Wrapped sauf si tu décoches la case. Les périodes du journal ne les incluent pas. Chaque écran dure dix secondes, sauf la dernière carte qui reste affichée. La note de musique active une bande-son locale facultative.
+
+Discovery lit les compteurs et dates O des scènes directement dans Stash. Aucune dépendance à Insights. Aucun O ne crée de vue. Les compteurs sans date figurent dans les totaux et classements globaux uniquement. Heure locale, semaines du lundi au dimanche, série active si le dernier jour est aujourd’hui ou hier. Les notes et les données O restent en mémoire, hors du cache IndexedDB de Discovery.
 
 ## Wrapped
 
@@ -27,7 +41,7 @@ Les dates historiques sont estimées à partir des trois dernières dates par sc
 2. Sélectionne **Stash Discovery** et installe-le. Pour les mises à jour, recherche les nouvelles versions depuis la même source et sélectionne Discovery.
 3. Actualise le navigateur, ouvre **Discovery** dans la grille des catégories et sélectionne **Français** dans **Language**.
 
-**Installation manuelle de secours** — Extrais [discovery-0.8.0.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.8.0/discovery-0.8.0.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
+**Installation manuelle de secours** — Extrais [discovery-0.9.3.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.3/discovery-0.9.3.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
 
 L’enregistrement des sessions nécessite `python3` avec le module standard sqlite3 sur le serveur Stash. Les deux sont inclus dans l’image Docker officielle Stash v0.32.1 testée. L’enregistrement est désactivé par défaut.
 
@@ -47,11 +61,11 @@ Quatre carrousels sont affichés. En haut, le mixte classe toute la bibliothèqu
 
 Dans Découverte, **Recommandations** filtre les résultats par titre ou identifiant. Ouvre « Pourquoi cette scène ? » pour afficher les critères. **Scènes similaires** compare une vidéo de référence. **Mes goûts** affiche les poids du top 10 et les genres à ignorer. **Réglages** regroupe les profils, les pondérations, les favoris, les exclusions et le cache.
 
-- **Mixte** est le choix par défaut, y compris pour les anciens profils sans mode enregistré. Il combine le top 10 des tags et le top 10 des acteurs selon les poids du profil.
-- **Tags pondérés** limite l’apprentissage aux dix premiers tags. Les tags favoris ajoutent toujours des points.
+- **Mixte** est le choix par défaut, y compris pour les anciens profils sans mode enregistré. Il combine tous les tags et acteurs admissibles selon les poids du profil.
+- **Tags pondérés** utilise tous les tags admissibles. Les tags favoris ajoutent toujours des points.
 - **Classique** utilise toutes les catégories actives, studios compris, comme en v0.4.3. La similarité reste calculée séparément sur les métadonnées.
 
-Chaque tag reçoit la contribution de lecture décrite ci-dessous. Les acteurs retenus se partagent cette contribution à parts égales. Les poids de chaque top 10 totalisent 100 % avant arrondi. Ils mesurent une affinité et ne donnent pas une probabilité. Les parts correspondantes s’additionnent dans chaque catégorie. Chaque favori ajoute quatre points dans les catégories utilisées, puis les poids du profil s’appliquent. Le choix des studios proposés tient compte des favoris et des lectures même en mode mixte ou tags. Le mode sélectionné classe les vidéos dans les trois rangées.
+Le poids des vues est réglable par profil et vaut 5/10 par défaut. Tous les éléments admissibles participent au calcul. Seul l’affichage des tops se limite à dix. Les acteurs se partagent les contributions. Les scènes exclues ne contribuent pas. Pour chaque catégorie et signal, le plugin divise les points par leur maximum absolu et applique le poids du profil divisé par dix. Les notes utilisent v / (1 + |v|) après cumul et les O utilisent log(1 + cumul). Les vues tiennent compte de la durée et de la récence. Le carrousel additionne les trois signaux pour classer les groupes après les favoris.
 
 Dans Découverte, ouvre **Mes goûts** pour voir les listes ou ignorer plusieurs valeurs du champ de genre de Stash. Par défaut aucune n’est ignorée. « Non renseigné » se coche séparément. Les acteurs ignorés ne contribuent ni au classement, ni à la similarité, ni à la pondération des acteurs proposés. Ils restent recherchables et leurs vidéos restent éligibles. Les exclusions explicites continuent à bloquer les scènes. Le genre provient de Stash et figure dans le dictionnaire local.
 
@@ -85,8 +99,8 @@ Les profils de la v0.1 conservent leurs réglages. **Pondération du profil** s�
 
 Ouvre **Préférences et exclusions**, choisis une catégorie puis filtre par nom. La liste affiche jusqu’à 100 résultats à la fois. Tu peux favoriser ou exclure chaque entrée. Les cartes distinguent tes choix des correspondances liées aux lectures, catégorie par catégorie.
 
-- **Classique** attribue quatre points par correspondance favorisée. Si l’historique est actif, chaque scène apporte jusqu’à trois lectures à chacun de ses tags, acteurs et studio. Dans chaque catégorie, le plugin divise les totaux par le plus élevé et additionne les valeurs correspondantes, dans la limite de trois points par catégorie. Il multiplie chaque score par son poids, additionne le tout et divise par cinq. Une scène lue peut contribuer à son score. **Sans lecture uniquement** masque ces scènes en conservant leur influence. Les deux options nécessitent des compteurs.
-- **Similaire à** permet de chercher un titre ou un identifiant parmi les 100 premiers résultats. Tu peux aussi cliquer sur **Scènes similaires**. Pour chaque catégorie active renseignée sur la scène de départ, le plugin divise le nombre d’éléments communs par le nombre d’éléments distincts des deux scènes réunies. Le pourcentage affiché est la moyenne pondérée. Si la scène candidate ne renseigne pas cette catégorie, elle y obtient zéro. La scène de départ et les scènes sans correspondance sont écartées. Les favoris et les lectures ne majorent pas la similarité. Les exclusions et le filtre de lecture restent actifs.
+- **Classique** attribue quatre points par correspondance favorisée. Si l’historique est actif, chaque scène apporte jusqu’à trois lectures à chacun de ses tags, acteurs et studio. Dans chaque catégorie, le plugin divise les totaux par le plus élevé et additionne les valeurs correspondantes, dans la limite du poids des vues divisé par dix par catégorie. Il multiplie chaque score par son poids, additionne le tout et divise par cinq. Une scène lue peut contribuer à son score. **Sans lecture uniquement** masque ces scènes en conservant leur influence. Les deux options nécessitent des compteurs.
+- **Similaire à** permet de chercher un titre ou un identifiant parmi les 100 premiers résultats. Tu peux aussi cliquer sur **Scènes similaires**. Pour chaque catégorie active renseignée sur la scène de départ, le plugin divise le poids des éléments communs par le poids des éléments distincts des deux scènes réunies. Le pourcentage affiché est la moyenne pondérée. Si la scène candidate ne renseigne pas cette catégorie, elle y obtient zéro. La scène de départ et les scènes sans correspondance sont écartées. Les favoris et les lectures ne majorent pas la similarité. Les exclusions et le filtre de lecture restent actifs.
 - **Au hasard** donne à chaque scène un poids égal à 1 plus son score et évite les répétitions immédiates quand le choix le permet.
 
 ## Cache local
@@ -113,4 +127,4 @@ Le passage à la v0.4 recharge les fiches une fois. L’accueil et Discovery syn
 
 Sur trois vidéos synthétiques, vérification du lecteur, des filtres du widget, de la recherche, du français, du maintien des rubriques natives et de la largeur mobile de 390 px. Test séparé de la page Discovery dans Edge avec Stash 0.32.1 et 100 000 fiches SQLite sans fichiers, via GraphQL réel. Premier chargement en 20,01 s. Deux réouvertures avec premières cartes en 1,09 et 0,90 s, synchronisations en 7,60 et 6,87 s. Après ajout, suppression, changement de titre, renommage de tag et lecture, deux fiches détaillées rechargées. Le test de lecture tournait également sur la machine. Ces mesures ne prédisent pas le délai sur un autre serveur.
 
-Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs`.
+Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs`.

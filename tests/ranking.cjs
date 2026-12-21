@@ -8,9 +8,9 @@ const p={likes:[],skip:[],history:true,unseen:false};
 const ids=list=>list.map(x=>x.row.id);
 test("play counts capped and unseen candidates still learn from played scenes",()=>{
  const list=rank(rows,{...p,unseen:true});
- assert.deepEqual(ids(list),["e","b","c"]);
- assert.equal(list[2].score,1/3);
- assert.equal(list[1].score,1);
+ assert.deepEqual(ids(list),["b","e","c"]);
+ assert.ok(Math.abs(list[2].score-1/6)<1e-9);
+ assert.equal(list[1].score,.5);
 });
 const cast=(id,n,actor,studio)=>({...scene(id,n),performers:actor?[{id:actor}]:[],studio:studio?{id:studio}:null});
 const ref=cast("ref",3,1,1), actor=cast("actor",0,1,2), studio=cast("studio",0,2,1);
