@@ -103,6 +103,17 @@
     if(r<60)return (r-50)*7/100;
     return Math.min(1,(280+3*(r-60))/400);
   }
+  const nativeDefaults={favoriteWeight:10,performerRatingWeight:8,studioRatingWeight:7};
+  const nativeLevel=(p,key)=>Math.max(0,Math.min(10,Number(p[key]??nativeDefaults[key])||0))/10;
+  function entityRating(x,k,p){
+    if(k==="tags"||!Number.isFinite(x.rating100))return 0;
+    return ratingSignal(x)*nativeLevel(p,k==="performers"?"performerRatingWeight":"studioRatingWeight");
+  }
+  function nativePoints(x,k,p){
+    if(!weight(p,k)||prefs(p,k).skip.includes(x.id)||(k==="performers"&&!allowed(p,x)))return 0;
+    const favorite=x.favorite&&!prefs(p,k).likes.includes(x.id)?nativeLevel(p,"favoriteWeight"):0;
+    return favorite+entityRating(x,k,p);
+  }
   function ratingWeights(rows,p){
     const out=Object.fromEntries(kinds.map(k=>[k,new Map()]));
     if(!ratingLevel(p))return out;
@@ -186,24 +197,27 @@
     if(!seed&&!top)top=topWeights(rows,profile,now);
     const boost=top?.boost||oWeights(rows,profile);
     const ratings=top?.ratings||ratingWeights(rows,profile);
-    const feature=(k,id)=>Math.max(.15,1+(boost[k].get(id)||0)+(ratings[k].get(id)||0));
+    const favoriteLevel=nativeLevel(profile,"favoriteWeight");
+    const feature=(k,x)=>Math.max(.15,1+(boost[k].get(x.id)||0)+(ratings[k].get(x.id)||0)
+      +(x.favorite?favoriteLevel:0)+entityRating(x,k,profile));
     const groups=kinds.map(k=>{
       const {likes,skip}=prefs(profile,k);
-      const w=used(mode,k)?weight(profile,k):0;
+      const nativeOnly=mode==="mixed"&&k==="studios";
+      const w=used(mode,k)||nativeOnly?weight(profile,k):0;
       const affinity=top?.[k];
-      const source=new Set(items(seed,k).filter(x=>k!=="performers"||allowed(profile,x)).map(x=>x.id));
+      const source=new Map(items(seed,k).filter(x=>!skip.includes(x.id)&&(k!=="performers"||allowed(profile,x))).map(x=>[x.id,x]));
       let sourceWeight=0;
-      for(const id of source)sourceWeight+=feature(k,id);
-      return {k,w,liked:new Set(likes),blocked:new Set(skip),affinity,
+      for(const x of source.values())sourceWeight+=feature(k,x);
+      return {k,w,nativeOnly,liked:new Set(likes),blocked:new Set(skip),affinity,
         source,sourceWeight};
     });
     const result=[];
     scenes: for(const row of rows){
       if(row.id===seed?.id || (profile.unseen && row.play_count!==0)) continue;
       let total=0,denom=0;
-      for(const {k,w,liked,blocked,affinity,source,sourceWeight} of groups){
+      for(const {k,w,nativeOnly,liked,blocked,affinity,source,sourceWeight} of groups){
         const values=items(row,k);
-        let matches=0,points=0;
+        let matches=0,points=0,favorite=0,entitySum=0,entityCount=0;
         let size=0,bonus=0,plus=0,minus=0;
         for(const x of values){
           const {id}=x;
@@ -211,11 +225,16 @@
           if(!w||(k==="performers"&&!allowed(profile,x))) continue;
           const extra=boost[k].get(id)||0;
           if(seed){
-            const factor=feature(k,id);
+            const factor=feature(k,x);
             size+=factor;
             if(source.has(id))matches+=factor;
           }
           else {
+            if(x.favorite&&(nativeOnly||!liked.has(id)))favorite=favoriteLevel;
+            if(k!=="tags"&&Number.isFinite(x.rating100)){
+              entitySum+=entityRating(x,k,profile);entityCount++;
+            }
+            if(nativeOnly)continue;
             matches+=Number(liked.has(id));
             points+=(affinity.get(id)||0);
             bonus=Math.max(bonus,extra);
@@ -226,7 +245,8 @@
         if(seed && source.size){
           total+=w*matches/(sourceWeight+size-matches);
           denom+=w;
-        } else if(!seed) total+=w*(4*matches+Math.min(viewLevel(profile),points)+bonus+plus+minus);
+        } else if(!seed) total+=w*(4*matches+Math.min(viewLevel(profile),points)+bonus+plus+minus+
+          favorite+entitySum/Math.max(1,entityCount));
       }
       if(seed && !total) continue;
       const direct=ratingSignal(row)*ratingLevel(profile);
@@ -387,7 +407,7 @@
   }
   const api = globalThis.PluginApi;
   if (!api) {
-    if (typeof module !== "undefined") module.exports={sceneLists,qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
+    if (typeof module !== "undefined") module.exports={nativePoints,sceneLists,qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
     return;
   }
   function attachTracker(event){
@@ -872,7 +892,18 @@
       records.push(r);
     }
     // Related entity renames can occur independently of scene edits.
-    const dictionaries=await query(kinds.map(k=>"find"+k[0].toUpperCase()+k.slice(1)+"(filter:{per_page:-1}){count "+k+"{id name"+(k==="performers"?" gender":"")+"}}").join(" "));
+    const fetchCatalog=(favorites,scores)=>query(kinds.map(k=>"find"+k[0].toUpperCase()+k.slice(1)+
+      "(filter:{per_page:-1}){count "+k+"{id name"+(k==="performers"?" gender":"")+
+      (favorites?" favorite":"")+(scores&&k!=="tags"?" rating100":"")+"}}").join(" "));
+    let favorites=true,scores=true,dictionaries;
+    for(;;){
+      try{dictionaries=await fetchCatalog(favorites,scores);break}
+      catch(err){
+        if(favorites&&/favorite/i.test(err.message)){favorites=false;continue}
+        if(scores&&/rating100/i.test(err.message)){scores=false;continue}
+        throw err;
+      }
+    }
     const names={genders:Object.fromEntries(dictionaries.findPerformers.performers.map(x=>[x.id,x.gender||"UNKNOWN"]))};
     for(const k of kinds){
       const result=dictionaries["find"+k[0].toUpperCase()+k.slice(1)];
@@ -887,13 +918,20 @@
     }
     // Never persist O timestamps or counts in the shared IndexedDB snapshot.
     const result=changed?materialize(records,names,history):previous;
+    // Attach feedback only after writing the metadata snapshot.
+    for(const k of kinds){
+      for(const entry of dictionaries["find"+k[0].toUpperCase()+k.slice(1)][k]){
+        const x=result.catalog[k].get(entry.id);
+        if(x){x.favorite=!!entry.favorite;x.rating100=entry.rating100??null}
+      }
+    }
     const rows=result.rows.slice(),positions=new Map(rows.map((r,i)=>[r.id,i]));
     for(const s of manifest)if(s.rating100!=null||s.o_counter||s.o_history?.length){
       const oDates=(s.o_history||[]).map(Date.parse).filter(Number.isFinite);
       const i=positions.get(s.id);
       rows[i]={...rows[i],rating100:s.rating100,os:Math.max(oDates.length,s.o_counter||0),oDates};
     }
-    return {...result,rows,os,ratings,fetched:pending.length,removed,counters,storage};
+    return {...result,rows,os,ratings,favorites,scores,fetched:pending.length,removed,counters,storage};
   }
   const tr=lang=>(en,fr)=>lang==="fr"?fr:en;
   const option=(id,label)=>h("option",{key:id,value:id},label);
@@ -967,7 +1005,7 @@
   function useShelf(kind,p,list,top,mode){
     const [q,search]=useState(""),[selected,select]=useState("");
     const eligible=x=>kind!=="performers"||allowed(p,x);
-    const learned=x=>eligible(x)&&weight(p,kind)?(top[kind].get(x.id)||0)+(top.boost[kind].get(x.id)||0)+(top.ratings[kind].get(x.id)||0):0;
+    const learned=x=>eligible(x)&&weight(p,kind)?(top[kind].get(x.id)||0)+(top.boost[kind].get(x.id)||0)+(top.ratings[kind].get(x.id)||0)+nativePoints(x,kind,p):0;
     const groups=useMemo(()=>{
       const byId=new Map();
       for(const entry of list){
@@ -1003,9 +1041,9 @@
       !candidates.length?h("p",null,t("All matches are already shown above or below.","Toutes les scènes correspondantes figurent dans les autres carrousels.")):
       h("div",{className:"sd-shelf recommendations-container"},
         h(NativeCards,{key:kind+":"+active.x.id,rows:candidates,shelf:{
-          heading:active.x.name+" · "+(eligible(active.x)&&prefs(p,kind).likes.includes(active.x.id)?
+          heading:active.x.name+" · "+(eligible(active.x)&&(prefs(p,kind).likes.includes(active.x.id)||(active.x.favorite&&nativeLevel(p,"favoriteWeight")))?
             t("Preferred","Favori"):learned(active.x)?
-            t("From your viewing history","D’après tes lectures"):t("Explore","Découvrir")),
+            t("Based on your preferences","Selon tes goûts"):t("Explore","Découvrir")),
           url:route+"?"+new URLSearchParams({[kind]:active.x.id})
         }})));
   }
@@ -1186,11 +1224,21 @@
       ["INTERSEX","Intersex","Intersexe"],["NON_BINARY","Non-binary","Non binaire"],["UNKNOWN","Unspecified","Non renseigné"]];
     const ignored=p.ignoreGenders||[];
     const rated=useMemo(()=>rows?.filter(r=>Number.isFinite(r.rating100))||[],[rows]);
+    const feedback=useMemo(()=>kinds.map(k=>[k,[...(data?.catalog[k].values()||[])]
+      .filter(x=>x.favorite||Number.isFinite(x.rating100))
+      .map(x=>({x,n:nativePoints(x,k,p)})).sort((a,b)=>b.n-a.n||a.x.name.localeCompare(b.x.name))]),[data,p]);
     const settings=h("section",{className:"sd-panel sd-settings"},
       h("h4",null,t("Scene ratings","Notes des scènes")),
       h("p",{className:"so-rated"},rated.length+t(" rated scenes · "," scènes notées · ")+rated.filter(r=>kinds.some(k=>r[k].length)).length+
         t(" with metadata · rating weight "," avec métadonnées · poids des notes ")+(p.ratingWeight??8)+"/10 · O "+(p.oWeight||0)+"/10 · "+t("Views ","Vues ")+(p.viewWeight??5)+"/10"),
       h("p",null,t("These signals apply separately from the play weights below.","Ces signaux s’ajoutent séparément aux poids des lectures ci-dessous.")),
+      h("h4",null,t("Stash favorites and ratings","Favoris et notes Stash")),
+      h("p",null,t("Points before category weights. Only entries linked to scenes are listed. Local preferences take precedence over duplicate hearts.",
+        "Points avant pondération des catégories. Seuls les éléments associés à des scènes sont listés. Les préférences locales priment sur les cœurs en double.")),
+      ...feedback.map(([k,entries])=>h("details",{key:k,"data-feedback":k},
+        h("summary",null,names[k]+" · "+entries.length),
+        h("div",{style:{maxHeight:"18rem",overflow:"auto"}},...entries.map(({x,n})=>
+          h("div",{key:x.id},x.name+(x.favorite?" ♥":"")+(Number.isFinite(x.rating100)?" · "+x.rating100/20+" ★":"")+" · "+(n>0?"+":"")+n.toFixed(3)+" pt"))))),
       h("h4",null,t("Viewing scores and performer settings","Points de visionnage et réglages des acteurs")),
       h("p",null,t("Ignore these genders in performer scores. Videos remain eligible.","Ignorer ces genres dans le poids des acteurs. Les vidéos restent éligibles.")),
       line(...genderOptions.map(([id,en,fr])=>h("label",{key:id},
@@ -1202,8 +1250,8 @@
             h("div",null,h("span",null,data?.catalog[k].get(id)?.name),h("b",null,n.toFixed(3)+" pt")),
             h("progress",{max:viewLevel(profile),value:n,"aria-label":data?.catalog[k].get(id)?.name})))):
           h("p",null,t("No weighted history","Aucun historique pondéré"))))),
-      h("small",null,t("Only the top ten viewing scores are displayed. All eligible entries contribute. Mixed uses tags and performers. Classic also uses studios.",
-        "Seuls les dix premiers scores de visionnage sont affichés. Tous les éléments admissibles comptent. Le mode mixte utilise les tags et les acteurs. Le mode classique ajoute les studios.")));
+      h("small",null,t("Only the top ten viewing scores are displayed. All eligible entries contribute. Classic also uses studio history.",
+        "Seuls les dix premiers scores de visionnage sont affichés. Tous les éléments admissibles comptent. Le mode classique utilise aussi les lectures par studio.")));
     if(home)return h("section",{className:"sd-page sd-home"},
       line(h("h3",null,t("Recommended for you","Recommandations pour toi")),
         h(ReactRouterDOM.Link,{to:route},t("Preferences","Préférences")+" · "+p.name)),
@@ -1226,12 +1274,18 @@
     const visibleTags=options.filter(x=>x.name.toLowerCase().includes(filter.toLowerCase()));
     function card({row,score},native){
       const reasons=kinds.map(k=>{
-        if(!weight(p,k)||(!seed&&!used(mode,k))) return null;
+        const nativeOnly=!seed&&mode==="mixed"&&k==="studios";
+        if(!weight(p,k)||(!seed&&!used(mode,k)&&!nativeOnly))return null;
         const values=items(row,k).filter(x=>k!=="performers"||allowed(p,x));
+        const feedbackReasons=h(Fragment,null,
+          reasonNative(t("Stash favorite","Favori Stash"),values.filter(x=>x.favorite&&nativeLevel(p,"favoriteWeight")&&(seed||nativeOnly||!prefs(p,k).likes.includes(x.id)))),
+          reasonNative(t("Stash rating","Note Stash"),values.filter(x=>entityRating(x,k,p)).map(x=>({...x,name:x.name+" ("+x.rating100/20+" ★)"}))));
+        function reasonNative(label,a){return a.length?h("div",null,names[k]+" · "+label+" · "+a.map(x=>x.name).join(", ")):null}
+        if(nativeOnly)return h(Fragment,{key:k},feedbackReasons);
         const hits=values.filter(x=>seed?items(seed,k).some(y=>y.id===x.id):prefs(p,k).likes.includes(x.id));
         const learned=!seed && data.history && p.history ? values.filter(x=>top[k]?.has(x.id)):[];
         const reason=(label,a)=>a.length?h("div",null,label+" · "+a.map(x=>x.name).join(", ")):null;
-        return h(Fragment,{key:k},reason(names[k]+(seed?"":t(" · Preferred"," · Préférés")),hits),
+        return h(Fragment,{key:k},feedbackReasons,reason(names[k]+(seed?"":t(" · Preferred"," · Préférés")),hits),
           reason(names[k]+t(" · History"," · Historique"),learned),
           reason(names[k]+t(" · Positive ratings"," · Bonnes notes"),values.filter(x=>top.ratings[k].get(x.id)>0&&(!seed||hits.includes(x)))),
           reason(names[k]+t(" · Low ratings"," · Notes faibles"),values.filter(x=>top.ratings[k].get(x.id)<0&&(!seed||hits.includes(x)))),
@@ -1276,15 +1330,22 @@
         line(...kinds.map(k=>h("div",{key:k},field(names[k],weight(p,k),
           v=>edit({weights:{...p.weights,[k]:+v}}),
           Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))))),
+          ...[["favoriteWeight","Stash favorites","Favoris Stash"],["performerRatingWeight","Performer ratings","Notes des acteurs"],
+            ["studioRatingWeight","Studio ratings","Notes des studios"]].map(([key,en,fr])=>h("div",{key},
+              field(t(en,fr),p[key]??nativeDefaults[key],v=>edit({[key]:+v}),
+                Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))))),
           field(t("Rating weight","Poids des notes"),p.ratingWeight??8,v=>edit({ratingWeight:+v}),
             Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
           field(t("View weight","Poids des vues"),p.viewWeight??5,v=>edit({viewWeight:+v}),
             Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
           field(t("O weight","Poids des O"),p.oWeight||0,v=>edit({oWeight:+v}),
             Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
-          button(t("Reset weights","Poids par défaut"),()=>edit({weights:defaults,viewWeight:5,oWeight:0,ratingWeight:8}))),
+          button(t("Reset weights","Poids par défaut"),()=>edit({...nativeDefaults,weights:defaults,viewWeight:5,oWeight:0,ratingWeight:8}))),
         h("p",null,t("3 ★ = 70%, 4 ★ = 85%, 5 ★ = 100% of the rating bonus. Unrated and 2.5 ★ are neutral. Lower ratings reduce scores. Each additional O has less impact.",
           "3 ★ = 70 %, 4 ★ = 85 %, 5 ★ = 100 % du bonus de note. Sans note ou à 2,5 ★, effet neutre. En dessous, le score baisse. Chaque O supplémentaire pèse un peu moins.")),
+        h("p",null,t("Stash hearts and ratings refresh on sync. Mixed also uses explicit studio feedback. Multiple rated performers share one score.",
+          "Les cœurs et les notes Stash sont actualisés à la synchronisation. Le mode mixte inclut les cœurs et les notes des studios. Les notes des acteurs sont moyennées.")),
+        (data.favorites===false||data.scores===false)&&h("p",null,t("Some Stash feedback fields are unavailable.","Certains champs de préférences Stash sont indisponibles.")),
         data.ratings===false&&h("p",null,t("Ratings unavailable.","Notes indisponibles.")),
         h("p",null,t("O history is shared by this Stash instance. This independent weight boosts recommendations and weights matching features in similar scenes. It never counts as a play.",
           "Les O proviennent de toute l’instance Stash. Ce poids indépendant renforce les recommandations et les critères communs aux scènes similaires. Il ne valide aucune vue.")),

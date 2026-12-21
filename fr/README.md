@@ -1,8 +1,14 @@
-# Stash Discovery 0.9.4
+# Stash Discovery 0.9.5
 
 [English](../README.md)
 
 Carrousels personnalisés, scènes similaires, tirage pondéré et bilan de visionnage pour Stash. Si le suivi d’activité est actif, le lecteur web natif compte une vue après cinq minutes ou à 80 % pour une vidéo plus courte. Le journal de sessions facultatif est commun à toute l’instance et désactivé par défaut.
+
+## Favoris et notes Stash
+
+Dans **Réglages → Pondération du profil**, règle les favoris Stash (10/10), les notes des acteurs (8/10) et des studios (7/10). Zéro désactive le signal. Tes autres réglages sont conservés. **Mes goûts** détaille les points individuels avant pondération de la catégorie. **Pourquoi cette scène ?** indique les critères correspondants.
+
+À chaque synchronisation, Discovery lit les cœurs des tags, acteurs et studios et les notes des acteurs et studios sans les écrire dans le cache persistant. Clique sur **Actualiser** après une modification dans Stash. Un cœur par catégorie peut contribuer au score d’une scène. Quand une préférence locale compte déjà, elle remplace le bonus du même cœur. Les exclusions restent prioritaires. Les notes des acteurs admissibles et notés sont moyennées après conversion selon le même barème que les scènes. Le mode mixte inclut les cœurs et les notes explicites du studio. Le mode tags reste limité aux tags. La similarité pondère les critères partagés et distincts. Ces règles s’appliquent aussi aux listes fournies aux thèmes.
 
 ## Scènes similaires sur les fiches vidéo
 
@@ -49,7 +55,7 @@ Pour remplacer la grille sur une seule fiche, appelle `const release = window.St
 2. Sélectionne **Stash Discovery** et installe-le. Pour les mises à jour, recherche les nouvelles versions depuis la même source et sélectionne Discovery.
 3. Actualise le navigateur, ouvre **Discovery** dans la grille des catégories et sélectionne **Français** dans **Language**.
 
-**Installation manuelle de secours** — Extrais [discovery-0.9.4.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.4/discovery-0.9.4.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
+**Installation manuelle de secours** — Extrais [discovery-0.9.5.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.5/discovery-0.9.5.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
 
 L’enregistrement des sessions nécessite `python3` avec le module standard sqlite3 sur le serveur Stash. Les deux sont inclus dans l’image Docker officielle Stash v0.32.1 testée. L’enregistrement est désactivé par défaut.
 
@@ -73,7 +79,7 @@ Dans Découverte, **Recommandations** filtre les résultats par titre ou identif
 - **Tags pondérés** utilise tous les tags admissibles. Les tags favoris ajoutent toujours des points.
 - **Classique** utilise toutes les catégories actives, studios compris, comme en v0.4.3. La similarité reste calculée séparément sur les métadonnées.
 
-Le poids des vues est réglable par profil et vaut 5/10 par défaut. Tous les éléments admissibles participent au calcul. Seul l’affichage des tops se limite à dix. Les acteurs se partagent les contributions. Les scènes exclues ne contribuent pas. Pour chaque catégorie et signal, le plugin divise les points par leur maximum absolu et applique le poids du profil divisé par dix. Les notes utilisent v / (1 + |v|) après cumul et les O utilisent log(1 + cumul). Les vues tiennent compte de la durée et de la récence. Le carrousel additionne les trois signaux pour classer les groupes après les favoris.
+Le poids des vues est réglable par profil et vaut 5/10 par défaut. Tous les éléments admissibles participent au calcul. Seul l’affichage des tops se limite à dix. Les acteurs se partagent les contributions. Les scènes exclues ne contribuent pas. Pour chaque catégorie et signal, le plugin divise les points par leur maximum absolu et applique le poids du profil divisé par dix. Les notes utilisent v / (1 + |v|) après cumul et les O utilisent log(1 + cumul). Les vues tiennent compte de la durée et de la récence. Le carrousel additionne les signaux actifs pour classer les groupes après les favoris.
 
 Dans Découverte, ouvre **Mes goûts** pour voir les listes ou ignorer plusieurs valeurs du champ de genre de Stash. Par défaut aucune n’est ignorée. « Non renseigné » se coche séparément. Les acteurs ignorés ne contribuent ni au classement, ni à la similarité, ni à la pondération des acteurs proposés. Ils restent recherchables et leurs vidéos restent éligibles. Les exclusions explicites continuent à bloquer les scènes. Le genre provient de Stash et figure dans le dictionnaire local.
 
@@ -135,4 +141,4 @@ Le passage à la v0.4 recharge les fiches une fois. L’accueil et Discovery syn
 
 Sur trois vidéos synthétiques, vérification du lecteur, des filtres du widget, de la recherche, du français, du maintien des rubriques natives et de la largeur mobile de 390 px. Test séparé de la page Discovery dans Edge avec Stash 0.32.1 et 100 000 fiches SQLite sans fichiers, via GraphQL réel. Premier chargement en 20,01 s. Deux réouvertures avec premières cartes en 1,09 et 0,90 s, synchronisations en 7,60 et 6,87 s. Après ajout, suppression, changement de titre, renommage de tag et lecture, deux fiches détaillées rechargées. Le test de lecture tournait également sur la machine. Ces mesures ne prédisent pas le délai sur un autre serveur.
 
-Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs`.
+Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs`.

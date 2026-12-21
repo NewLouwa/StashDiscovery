@@ -1,8 +1,14 @@
-# Stash Discovery 0.9.4
+# Stash Discovery 0.9.5
 
 [Français](fr/README.md)
 
 Personalized Home carousels, similar scenes, weighted picks and a viewing recap for Stash. The native web player counts a play at five minutes, or 80% for shorter videos, when activity tracking is enabled. The optional session journal is shared across the instance and starts disabled.
+
+## Stash favorites and ratings
+
+Under **Settings → Profile weights**, adjust Stash favorites (10/10), performer ratings (8/10) and studio ratings (7/10). Zero disables a signal. Existing profile settings are preserved. **My tastes** shows individual contributions before category weights. **Why this scene?** lists matching feedback.
+
+Each sync reads hearts on tags, performers and studios and ratings on performers and studios without writing those fields to the persistent cache. Use **Refresh** after editing Stash. A scene gets at most one heart bonus per category. A matching local preference replaces that heart bonus when it already contributes. Exclusions take priority. Eligible rated performers share one averaged score after conversion using the scene rating curve. Mixed mode includes explicit studio hearts and ratings. Tags mode stays limited to tags. Similarity weights shared and distinct features. Theme API results use the same rules.
 
 ## Similar scenes on scene pages
 
@@ -49,7 +55,7 @@ To replace the grid on one page, call `const release = window.StashDiscovery.cla
 2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
 3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
 
-**Manual fallback** — Extract [discovery-0.9.4.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.4/discovery-0.9.4.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+**Manual fallback** — Extract [discovery-0.9.5.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.5/discovery-0.9.5.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
 
 Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
 
@@ -73,7 +79,7 @@ In Discovery, **Recommendations** filters by title or ID. Expand Why this scene?
 - **Weighted tags** uses all eligible tags for history. Preferred tags still add points.
 - **Classic** scores all enabled categories including studios, as in 0.4.3. Similarity always uses the separate metadata comparison below.
 
-View weight is adjustable per profile and defaults to 5/10. All eligible entries contribute. Only the displayed top tens are limited. Performers split credit. Excluded scenes contribute nothing. Within each category and signal, divide by the largest absolute value and multiply by the profile weight divided by ten. Ratings use v / (1 + |v|) after aggregation and O uses log(1 + total). Views include coverage and recency. Each carousel ranks groups by the sum of all three signals after manual favorites.
+View weight is adjustable per profile and defaults to 5/10. All eligible entries contribute. Only the displayed top tens are limited. Performers split credit. Excluded scenes contribute nothing. Within each category and signal, divide by the largest absolute value and multiply by the profile weight divided by ten. Ratings use v / (1 + |v|) after aggregation and O uses log(1 + total). Views include coverage and recency. Each carousel ranks groups by the sum of all active signals after manual favorites.
 
 In Discovery, open **My tastes** to see the lists or ignore any combination of Stash gender values. No gender is ignored initially. Unknown is a separate option. Ignored performers receive no weight in ranking, similarity or performer selection. They remain searchable and their scenes remain eligible. Explicit exclusions still block scenes. Gender metadata is read from Stash and stored with the local dictionary.
 
@@ -135,4 +141,4 @@ Version 0.4 rebuilds old snapshots once. Home and Discovery sync cumulative play
 
 Three synthetic videos for playback, home filters, search, French, native sections and 390 px layout. Separately tested the Discovery page in Edge with Stash 0.32.1 and 100,000 metadata-only SQLite scenes over real GraphQL. Cold load 20.01 s. Two warm opens showed cards in 1.09 and 0.90 s and completed syncing in 7.60 and 6.87 s. Adding, removing, editing a title, renaming a tag and recording a play required two detail records. Playback tests ran on the same machine concurrently. Other servers may differ.
 
-Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs` from the plugin directory with Node 20+.
+Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs` from the plugin directory with Node 20+.
