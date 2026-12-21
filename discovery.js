@@ -1,0 +1,833 @@
+(() => {
+  "use strict";
+  const kinds=["tags","performers","studios"];
+  const defaults={tags:5,performers:3,studios:2};
+  const empty=[];
+  const items=(row,k)=>row?.[k] || (k==="studios" && row?.studio?[row.studio]:empty);
+  const prefs=(p,k)=>k==="tags"?p:p[k]||{likes:[],skip:[]};
+  const weight=(p,k)=>p.weights?.[k]??defaults[k];
+
+  function threshold(duration){
+    return duration>0 && duration<300 ? duration*4/5 : 300;
+  }
+  function playerThreshold(tracker){
+    const duration=tracker.player?.duration?.();
+    return threshold(duration>0?duration:tracker.lastDuration);
+  }
+  function qualified(count,seconds,duration){
+    if(count==null)return null;
+    return Math.min(count,Math.floor(Math.max(0,seconds||0)/threshold(duration)));
+  }
+  function gateActivity(tracker){
+    if(!tracker||typeof tracker.sendActivity!=="function"||
+       typeof tracker.totalPlayDuration!=="number"||tracker.sdFiveMinutes)return;
+    const original=tracker.sendActivity;
+    tracker.sendActivity=function(...args){
+      // Keep Stash's elapsed time, pause, reset and single-increment logic.
+      const percent=this.minimumPlayPercent;
+      this.minimumPlayPercent=this.totalPlayDuration>=playerThreshold(this)?0:Infinity;
+      try{return original.apply(this,args)}
+      finally{this.minimumPlayPercent=percent;if(typeof document!=="undefined")flushSession(this)}
+    };
+    // The native tracker normally flushes every ten seconds or on pause.
+    const tick=tracker.intervalHandler;
+    if(typeof tick==="function")tracker.intervalHandler=function(...args){
+      const result=tick.apply(this,args);
+      if(this.enabled&&!this.playCountIncremented&&this.totalPlayDuration>=playerThreshold(this))
+        this.sendActivity();
+      return result;
+    };
+    const reset=tracker.reset;
+    if(typeof reset==="function")tracker.reset=function(...args){
+      const result=reset.apply(this,args);
+      sessions.delete(this);
+      return result;
+    };
+    tracker.sdFiveMinutes=true;
+  }
+  function coverage(row){
+    if(!(row.duration>0) || !(row.play_duration>0))return null;
+    return Math.min(1,row.play_duration/(row.duration*Math.max(1,row.play_count||0)));
+  }
+  function signalFor(row,now=Date.now()){
+    const ratio=coverage(row);
+    const plays=Math.min(3,row.play_count||0);
+    if(ratio===null && !plays)return 0;
+    const strength=ratio===null?1:ratio<.05?0:ratio<.2?.1:ratio<.5?.4:ratio<.8?.8:1;
+    let sum=0;
+    for(let i=0;i<Math.max(1,plays);i++){
+      const date=row.dates?.[i];
+      const days=date?(now-date)/86400000:0;
+      sum+=days<7?1:days<30?.85:days<90?.65:days<180?.45:.25;
+    }
+    return strength*sum;
+  }
+
+  const allowed=(p,x)=>!p.ignoreGenders?.includes(x.gender||"UNKNOWN");
+  function topWeights(rows,p,now=Date.now()){
+    const totals={tags:new Map(),performers:new Map()};
+    for(const k of Object.keys(totals)){
+      if(!p.history||!weight(p,k))continue;
+      const blocked=new Set(prefs(p,k).skip);
+      for(const row of rows){
+        const points=row.signal??signalFor(row,now);
+        if(!points)continue;
+        const ids=new Set();
+        for(const x of items(row,k)){
+          if(!blocked.has(x.id)&&(k!=="performers"||allowed(p,x)))ids.add(x.id);
+        }
+        for(const id of ids)totals[k].set(id,(totals[k].get(id)||0)+points/(k==="performers"?ids.size:1));
+      }
+      const ten=[...totals[k]].sort((a,b)=>b[1]-a[1]||String(a[0]).localeCompare(String(b[0]))).slice(0,10);
+      const total=ten.reduce((sum,x)=>sum+x[1],0);
+      totals[k]=new Map(ten.map(([id,n])=>[id,n/total]));
+    }
+    return totals;
+  }
+  const used=(mode,k)=>mode==="classic"||k==="tags"||(mode==="mixed"&&k==="performers");
+  function rank(rows, profile, seed, top) {
+    const now=Date.now();
+    const mode=seed?"classic":profile.mode||"classic";
+    if(mode!=="classic"&&!top)top=topWeights(rows,profile,now);
+    const groups=kinds.map(k=>{
+      const {likes,skip}=prefs(profile,k);
+      const w=used(mode,k)?weight(profile,k):0;
+      const affinity=mode==="classic"?new Map():top[k]||new Map();
+      let peak=1;
+      if(mode==="classic"&&w && profile.history && !seed){
+        for(const row of rows){
+          const contribution=row.signal??signalFor(row,now);
+          if(!contribution) continue;
+          for(const x of items(row,k)){
+            if(k==="performers"&&!allowed(profile,x))continue;
+            const n=(affinity.get(x.id)||0)+contribution;
+            affinity.set(x.id,n);
+            peak=Math.max(peak,n);
+          }
+        }
+      }
+      return {k,w,liked:new Set(likes),blocked:new Set(skip),affinity,peak,
+        source:new Set(items(seed,k).filter(x=>k!=="performers"||allowed(profile,x)).map(x=>x.id))};
+    });
+    const result=[];
+    scenes: for(const row of rows){
+      if(row.id===seed?.id || (profile.unseen && row.play_count!==0)) continue;
+      let total=0,denom=0;
+      for(const {k,w,liked,blocked,affinity,peak,source} of groups){
+        const values=items(row,k);
+        let matches=0,points=0;
+        let size=0;
+        for(const x of values){
+          const {id}=x;
+          if(blocked.has(id)) continue scenes;
+          if(!w||(k==="performers"&&!allowed(profile,x))) continue;
+          size++;
+          if(seed) matches+=Number(source.has(id));
+          else {
+            matches+=Number(liked.has(id));
+            points+=(affinity.get(id)||0)/peak;
+          }
+        }
+        if(seed && source.size){
+          total+=w*matches/(source.size+size-matches);
+          denom+=w;
+        } else if(!seed) total+=w*(4*matches+Math.min(3,points));
+      }
+      if(seed && !total) continue;
+      result.push({row,score:seed?100*total/denom:total/defaults.tags});
+    }
+    return result.sort((a,b)=>b.score-a.score);
+  }
+
+  function mixedList(rows,profile,top,ranked){
+    const source=profile.mode==="mixed"&&ranked?ranked:rank(rows,{...profile,mode:"mixed"},null,top);
+    const fresh=[],seen=[];
+    for(const entry of source){
+      if(source[0].score>0 && !entry.score)break;
+      const {row}=entry;
+      (row.play_count?seen:fresh).push(entry);
+    }
+    return fresh.concat(seen);
+  }
+
+  // Weighted sampling without replacement, shared across all four shelves.
+  function allocate(pools,previous={},random=Math.random,limit=12){
+    const last=new Set(Object.values(previous).flatMap(v=>v.ids||[]));
+    const lanes=Object.entries(pools).map(([kind,entries])=>{
+      const queue=entries.map(entry=>{
+        const {row,score}=entry;
+        const tier=Number(!!row.play_count)*4+
+          Number(!score)*2+Number(last.has(row.id));
+        const priority=-Math.log(1-random(kind,row.id))/(score||1);
+        return {entry,tier,priority};
+      }).sort((a,b)=>a.tier-b.tier||a.priority-b.priority);
+      return {kind,queue,cards:[]};
+    }).sort((a,b)=>a.queue.length-b.queue.length);
+    const owner=new Map();
+    // Only move an existing pick if a constrained shelf has no free alternative.
+    function take(lane,visited){
+      if(visited.has(lane))return false;
+      visited.add(lane);
+      for(const {entry} of lane.queue){
+        if(owner.has(entry.row.id))continue;
+        owner.set(entry.row.id,lane);
+        lane.cards.push(entry);
+        return true;
+      }
+      for(const {entry} of lane.queue){
+        const other=owner.get(entry.row.id);
+        if(!other||visited.has(other)||!take(other,visited))continue;
+        other.cards.splice(other.cards.findIndex(c=>c.row.id===entry.row.id),1);
+        owner.set(entry.row.id,lane);
+        lane.cards.push(entry);
+        return true;
+      }
+      return false;
+    }
+    for(let i=0;i<limit;i++){
+      let changed=false;
+      for(const lane of lanes)if(take(lane,new Set()))changed=true;
+      if(!changed)break;
+    }
+    for(const {kind,cards,queue} of lanes){
+      const old=previous[kind]?.ids||[];
+      if(cards.length>1&&cards[0].row.id===old[0]){
+        const tier=queue.find(x=>x.entry===cards[0]).tier;
+        const next=queue.find(x=>x.tier===tier&&x.entry!==cards[0]&&cards.includes(x.entry));
+        if(next)cards.unshift(...cards.splice(cards.indexOf(next.entry),1));
+      }
+    }
+    return Object.fromEntries(lanes.map(l=>[l.kind,l.cards]));
+  }
+
+  function draw(list, previous, random=Math.random) {
+    const pool = list.length>1 ? list.filter(x=>x.row.id!==previous) : list;
+    let r = random()*pool.reduce((n,x)=>n+1+x.score,0);
+    return pool.find(x=>(r-=1+x.score)<0) || pool.at(-1);
+  }
+
+  const api = globalThis.PluginApi;
+  if (!api) {
+    if (typeof module !== "undefined") module.exports={qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor};
+    return;
+  }
+  function attachTracker(event){
+    const player=event.target?.closest?.(".video-js")?.player;
+    if(player?.usingPlugin?.("trackActivity")){
+      const tracker=player.trackActivity();
+      gateActivity(tracker);
+      trackSession(tracker);
+    }
+  }
+  document.addEventListener("playing",attachTracker,true);
+  const {createElement:h,useState,useEffect,useMemo,Fragment}=api.React;
+  const {Bootstrap,ReactRouterDOM}=api.libraries;
+  const route="/plugins/discovery";
+  const base=new URL(document.querySelector("base")?.href || location.origin+"/");
+  const key="stash-discovery.v1:"+base.pathname;
+  const journalKey=key+":session-consent";
+  function consent(){
+    try{return localStorage.getItem(journalKey)||""}catch{return ""}
+  }
+  function randomId(){
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
+  }
+  async function operation(args){
+    const res=await fetch(new URL("graphql",base),{
+      method:"POST",keepalive:args.action==="record",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({query:'mutation DiscoverySessions($args:Map!){runPluginOperation(plugin_id:"discovery",args:$args)}',variables:{args}})
+    });
+    const data=await res.json();
+    if(!res.ok||data.errors)throw Error("Session service unavailable");
+    const result=data.data.runPluginOperation;
+    return typeof result==="string"?JSON.parse(result):result;
+  }
+  const sessions=new WeakMap();
+  function trackSession(tracker){
+    if(!tracker?.enabled)return;
+    const token=consent();
+    if(!token)return;
+    const match=location.pathname.match(/\/scenes\/(\d+)\/?$/);
+    if(!match)return;
+    const prior=sessions.get(tracker);
+    if(prior?.token===token&&prior.scene===match[1])return;
+    sessions.set(tracker,{scene:match[1],session:randomId(),token,baseline:tracker.totalPlayDuration,last:0});
+  }
+  function flushSession(tracker){
+    const s=sessions.get(tracker);
+    if(!s||s.token!==consent()||!tracker.enabled)return;
+    const seconds=tracker.totalPlayDuration-s.baseline;
+    const duration=tracker.player?.duration?.()||tracker.lastDuration;
+    if(!Number.isFinite(duration)||duration<=0||seconds<=s.last)return;
+    if(tracker.intervalID && seconds-s.last<30 && seconds!==Math.ceil(threshold(duration)))return;
+    s.last=seconds;
+    operation({action:"record",session:s.session,scene:s.scene,seconds,duration}).then(result=>{
+      if(!result?.ok)throw Error("Save failed");
+      sessionStorage.removeItem(journalKey+":error");
+    }).catch(()=>{
+      if(s.last===seconds)s.last=0;
+      try{sessionStorage.setItem(journalKey+":error","1")}catch{}
+    });
+  }
+  function JournalControl({t}){
+    const [enabled,setEnabled]=useState(()=>!!consent());
+    const [failure,setFailure]=useState(()=>{
+      try{return !!sessionStorage.getItem(journalKey+":error")}catch{return true}
+    });
+    useEffect(()=>{
+      const sync=()=>setEnabled(!!consent());
+      window.addEventListener("storage",sync);
+      return ()=>window.removeEventListener("storage",sync);
+    },[]);
+    return h("div",{className:"sd-panel"},
+      h("label",null,h("input",{type:"checkbox",className:"sd-opt-in",checked:enabled,onChange:e=>{
+        try{
+          if(e.target.checked)localStorage.setItem(journalKey,randomId());
+          else localStorage.removeItem(journalKey);
+          setEnabled(!!consent());setFailure(false);
+        }catch{setFailure(true)}
+      }})," ",t("Record sessions from this browser on Stash","Enregistrer les sessions de ce navigateur sur Stash")),
+      h("p",null,t("Optional. On scene pages, save scene ID, timing and duration on this server. Shared by all users of this Stash instance. Up to 400 days of reports. Turning off stops new uploads and keeps existing data.",
+      "Facultatif. Sur les fiches vidéo, enregistre sur ce serveur l’identifiant de scène, les horaires et les durées. Données communes aux utilisateurs de ce Stash. Bilans sur 400 jours au maximum. Désactiver arrête les envois et conserve les données précédentes.")),
+      failure&&h("p",{role:"alert"},t("Check browser storage and session service.","Vérifie le stockage du navigateur et le service de sessions.")));
+  }
+  function Recap({rows,t,lang}){
+    const [days,period]=useState(0),[report,setReport]=useState(null);
+    useEffect(()=>{
+      if(!days)return;
+      let live=true;
+      operation({action:"summary",days}).then(r=>{if(live)setReport(r.items)}).catch(()=>{if(live)setReport(false)});
+      return ()=>{live=false};
+    },[days]);
+    const historic=!days;
+    const stats=useMemo(()=>{
+      const buckets=kinds.map(()=>new Map()),lookup=new Map(rows.map(r=>[r.id,r]));
+      let total=0,plays=0,seconds=0,short=0;
+      const data=historic?rows.filter(r=>r.play_count).map(r=>[r.id,0,r.play_duration,r.play_count]):report||[];
+      for(const [id,,time,n] of data){
+        const row=lookup.get(id);
+        if(!row||!n)continue;
+        total++;plays+=n;seconds+=time;
+        if(row.duration>0&&row.duration<300)short++;
+        kinds.forEach((kind,i)=>{
+          const members=row[kind];
+          for(const x of members){
+            const m=buckets[i];
+            if(!m.has(x.id))m.set(x.id,{x,score:0,count:0});
+            const entry=m.get(x.id);
+            entry.score+=(historic?row.signal:time)/(i===1?members.length:1);
+            entry.count++;
+          }
+        });
+      }
+      return {total,plays,seconds,short,buckets};
+    },[rows,historic,report]);
+    const labels=["Tags",t("Performers","Acteurs"),"Studios"];
+    const metric=(n,title)=>h("div",null,h("b",null,n),h("small",null,title));
+    const durationText=seconds=>seconds<60?Math.round(seconds)+" s":seconds<3600?
+      Math.floor(seconds/60)+" min "+Math.floor(seconds%60)+" s":
+      Math.floor(seconds/3600)+" h "+String(Math.floor(seconds/60)%60).padStart(2,"0");
+    return h(Fragment,null,
+      h("div",{className:"sd-line"},h("h2",null,t("Your recap","Ton bilan")),
+        h("select",{className:"form-control",value:days,"aria-label":t("Period","Période"),
+          onChange:e=>{setReport(null);period(Number(e.target.value))}},
+          option(0,t("Stash history · affinity","Historique Stash · affinité")),
+          ...[7,30,90,365,400].map(n=>option(n,t("Journal · ","Journal · ")+n+t(" days"," jours"))))),
+      h("p",null,historic?t("Shared library history, before profile filters. Estimated plays and accumulated time. Percentages are shares of each weighted top ten.",
+        "Historique commun avant filtres du profil. Vues estimées et temps cumulé. Les pourcentages indiquent la part de chaque score dans son top 10."):
+        t("Recorded sessions only. Ranking by time for scenes with a qualifying session, split across performers. No historical backfill.",
+        "Journal uniquement, à partir de l’activation. Classement par temps cumulé des scènes ayant une session qualifiée, réparti entre les acteurs.")),
+      !historic&&!report?h("p",null,report===false?t("Journal unavailable","Journal indisponible"):t("Loading…","Chargement…")):
+      !stats.total?h("p",null,t("No qualifying plays for this period.","Aucune lecture qualifiée pour cette période.")):
+      h(Fragment,null,h("div",{className:"sd-metrics"},
+        metric(stats.total,t("Scenes","Scènes")),metric(stats.plays,t("Plays","Lectures")),
+        metric(durationText(stats.seconds),t("Watch time","Temps de lecture")),
+        metric(stats.short,t("Under five minutes","Moins de cinq minutes"))),
+        h("div",{className:"sd-tops"},stats.buckets.map((bucket,i)=>{
+          const top=[...bucket.values()].filter(x=>x.score>0).sort((a,b)=>b.score-a.score||
+            (i===2?b.x.librarySize-a.x.librarySize||a.x.name.localeCompare(b.x.name):a.x.id.localeCompare(b.x.id))).slice(0,10);
+          const sum=top.reduce((n,x)=>n+x.score,0);
+          return h("section",{key:i,"data-recap":kinds[i]},h("strong",null,labels[i]+" · Top 10"),
+            h("ol",null,top.map(({x,count,score})=>h("li",{key:x.id},
+              h("div",null,h("span",null,x.name),h("b",null,(100*score/sum).toLocaleString(lang,{maximumFractionDigits:2})+" %")),
+              h("progress",{max:sum,value:score,"aria-label":x.name}),
+              h("small",null,count+(count===1?t(" scene · "," scène · "):t(" scenes · "," scènes · "))+(historic?score.toFixed(3)+" pts":durationText(score)))))));
+        }))),
+      h(JournalControl,{t}));
+  }
+  const fresh=name=>({name,likes:[],skip:[],history:true,unseen:false});
+  function read() {
+    try {
+      const s=JSON.parse(localStorage.getItem(key));
+      if (s?.profiles?.[s.index]) return s;
+    } catch {}
+    return {lang:"en",index:0,profiles:[fresh("1")]};
+  }
+  const cacheName="stash-discovery-cache.v1:"+base.pathname;
+  async function snapshot(mode,value) {
+    const db=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open(cacheName,1);
+      req.onupgradeneeded=()=>req.result.createObjectStore("library");
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>resolve(req.result);
+    });
+    try {
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction("library",mode==="read"?"readonly":"readwrite");
+        const store=tx.objectStore("library");
+        const req=mode==="read"?store.get("snapshot"):mode==="clear"?store.clear():store.put(value,"snapshot");
+        tx.oncomplete=()=>resolve(req.result);
+        tx.onabort=()=>reject(tx.error);
+      });
+    } finally {db.close()}
+  }
+
+  function materialize(records,names,history){
+    const catalog=Object.fromEntries(kinds.map(k=>[k,new Map()]));
+    const rows=records.map(([id,stamp,play_count,title,...links])=>{
+      const count=qualified(play_count,links[4],links[3]);
+      const row={id,title,play_count:count,duration:links[3],play_duration:count?links[4]:0,dates:count?links[5]:[]};
+      row.signal=history?signalFor(row):0;
+      kinds.forEach((k,i)=>{
+        const map=catalog[k];
+        row[k]=[];
+        for(const ref of links[i]){
+          if(!Object.hasOwn(names[k],ref)) continue;
+          if(!map.has(ref))map.set(ref,{id:ref,name:names[k][ref],gender:k==="performers"?names.genders?.[ref]:undefined});
+          const item=map.get(ref);
+          if(k==="studios")item.librarySize=(item.librarySize||0)+1;
+          if(row.signal)item.affinity=(item.affinity||0)+row.signal;
+          row[k].push(item);
+        }
+      });
+      return row;
+    });
+    return {rows,catalog,history};
+  }
+
+  async function library(signal,progress,preview,force){
+    async function query(body){
+      const response=await fetch(new URL("graphql",base),{
+        method:"POST",signal,headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({query:"query Discovery {"+body+"}"})
+      });
+      const data=await response.json();
+      if(!response.ok || data.errors) throw Error(data.errors?.[0]?.message||"GraphQL");
+      return data.data;
+    }
+    // Check access before showing a local copy. Do not serve offline after logout.
+    const [,raw]=await Promise.all([
+      query("findScenes(filter:{per_page:1}){count scenes{id}}"),
+      force?null:snapshot("read").catch(()=>null)
+    ]);
+    let cached=null,storage=true;
+    try {cached=JSON.parse(raw||"null")} catch {}
+    signal.throwIfAborted();
+    let previous;
+    if(cached?.schema!==4)cached=null;
+    if(cached?.names?.genders){
+      try {
+        previous=materialize(cached.records,cached.names,cached.history);
+        preview(previous);
+      }catch{cached=null}
+    }
+    let history=true,activity=true;
+    // Counters and deletions need not advance a scene timestamp.
+    async function index(){
+      const {findScenes:r}=await query("findScenes(filter:{per_page:-1,sort:\"id\",direction:ASC}){count scenes{id updated_at "+(history?(activity?"play_count play_duration play_history":"play_count"):"")+"}}");
+      if(r.scenes.length!==r.count || new Set(r.scenes.map(s=>s.id)).size!==r.count)throw Error("Incomplete index");
+      return r.scenes;
+    }
+    let manifest;
+    try{manifest=await index()}catch(e){
+      if(!/play_count|play_duration|play_history/.test(e.message))throw e;
+      activity=false;
+      try{manifest=await index()}catch(err){
+        if(!err.message.includes("play_count"))throw err;
+        history=false;manifest=await index();
+      }
+    }
+    if(manifest.some(s=>s.play_count==null))history=false;
+    const old=new Map(cached?.records.map(r=>[r[0],r]));
+    const records=[],pending=[];
+    let counters=0;
+    for(const s of manifest){
+      const r=old.get(s.id);
+      if(!r || r[1]!==s.updated_at)pending.push(s.id);
+      s.dates=(s.play_history||[]).map(Date.parse).filter(Number.isFinite).sort((a,b)=>b-a).slice(0,3);
+      if(r && (r[2]!== (s.play_count??null)||r[8]!== (s.play_duration??null)||
+        String(r[9])!==String(s.dates)))counters++;
+    }
+    const removed=old.size-manifest.reduce((n,s)=>n+Number(old.has(s.id)),0);
+    const batch=500;
+    for(let i=0;i<pending.length;i+=batch){
+      signal.throwIfAborted();
+      const ids=pending.slice(i,i+batch);
+      const {findScenes:r}=await query('findScenes(ids:'+JSON.stringify(ids)+',filter:{per_page:-1}){scenes{id title updated_at files{basename duration} tags{id} performers{id} studio{id}}}');
+      const expected=new Set(ids);
+      for(const s of r.scenes){
+        if(!expected.delete(s.id))throw Error("Unexpected ID");
+        old.set(s.id,[s.id,s.updated_at,null,s.title||s.files[0]?.basename||"#"+s.id,
+          s.tags.map(x=>x.id),s.performers.map(x=>x.id),s.studio?[s.studio.id]:[],s.files[0]?.duration??null]);
+      }
+      if(expected.size)throw Error("Library changed during sync");
+      progress((i+ids.length)+" / "+pending.length);
+    }
+    for(const s of manifest){
+      const r=old.get(s.id);
+      r[2]=s.play_count??null;
+      r[8]=s.play_duration??null;r[9]=s.dates;
+      records.push(r);
+    }
+    // Related entity renames can occur independently of scene edits.
+    const dictionaries=await query(kinds.map(k=>"find"+k[0].toUpperCase()+k.slice(1)+"(filter:{per_page:-1}){count "+k+"{id name"+(k==="performers"?" gender":"")+"}}").join(" "));
+    const names={genders:Object.fromEntries(dictionaries.findPerformers.performers.map(x=>[x.id,x.gender||"UNKNOWN"]))};
+    for(const k of kinds){
+      const result=dictionaries["find"+k[0].toUpperCase()+k.slice(1)];
+      if(result.count!==result[k].length) throw Error("Incomplete dictionary");
+      names[k]=Object.fromEntries(result[k].map(x=>[x.id,x.name||"#"+x.id]));
+    }
+    const changed=!cached||pending.length||removed||counters||history!==cached.history||
+      JSON.stringify(names)!==JSON.stringify(cached.names);
+    signal.throwIfAborted();
+    if(changed){
+      try{await snapshot("write",JSON.stringify({schema:4,records,names,history}))}catch{storage=false}
+    }
+    return {...(changed?materialize(records,names,history):previous),
+      fetched:pending.length,removed,counters,storage};
+  }
+  const tr=lang=>(en,fr)=>lang==="fr"?fr:en;
+  const option=(id,label)=>h("option",{key:id,value:id},label);
+  const SceneCard=api.React.lazy(async()=>{
+    const mod=await api.loadableComponents.SceneCard();
+    return {default:mod.SceneCard||mod.default};
+  });
+  function NativeCards({rows,render,shelf}){
+    const {data,loading,error}=api.GQL.useFindScenesQuery({
+      variables:{scene_ids:rows.map(r=>Number(r.id)),filter:{per_page:rows.length}},
+      skip:!rows.length,fetchPolicy:"cache-first"
+    });
+    if(!rows.length)return null;
+    const waiting=h("span",{className:"spinner-border spinner-border-sm",role:"status"});
+    if(loading)return waiting;
+    if(error)return h("span",{role:"alert"},tr(read().lang)("Unable to load cards","Chargement des cartes impossible"));
+    const found=new Map(data?.findScenes?.scenes.map(scene=>[scene.id,scene]));
+    if(shelf){
+      const scenes=rows.map(row=>found.get(row.id)).filter(Boolean);
+      const cards=scenes.map((scene,index)=>h(SceneCard,{scene,index,zoomIndex:1,key:scene.id}));
+      return h(api.React.Suspense,{fallback:waiting},
+        h(api.components.FilteredRecommendationRow,{
+          className:"scene-recommendations",heading:shelf.heading,url:shelf.url,
+          count:cards.length,loading:false,isTouch:window.matchMedia("(pointer: coarse)").matches,
+          filter:{criteria:[],itemsPerPage:12}
+        },cards));
+    }
+    return h(api.React.Suspense,{fallback:waiting},rows.map(row=>{
+      const scene=found.get(row.id);
+      if(!scene)return null;
+      const card=h(SceneCard,{scene});
+      return h("div",{className:"sd-native",key:row.id},render?render(row,card):card);
+    }));
+  }
+  const lastKey=key+":home";
+  function readLast(){
+    try{return JSON.parse(sessionStorage.getItem(lastKey)||"null")||{}}catch{return {}}
+  }
+  function HomeRows({list,mixed,p,top,mode,t,modeField,mixLabel,index}){
+    const tags=useShelf("tags",p,list,top,mode);
+    const performers=useShelf("performers",p,list,top,mode);
+    const studios=useShelf("studios",p,list,top,mode);
+    const [last]=useState(readLast);
+    const [lottery]=useState(()=>new Map());
+    const picks=useMemo(()=>allocate({
+      mixed,tags:tags.pool,performers:performers.pool,studios:studios.pool
+    },last.index===index?last.shelves:{},(kind,id)=>{
+      const k=kind+":"+id;
+      if(!lottery.has(k))lottery.set(k,Math.random());
+      return lottery.get(k);
+    }),[mixed,tags.pool,performers.pool,studios.pool,index,last,lottery]);
+    useEffect(()=>{
+      const shelves={};
+      for(const [k,entries] of Object.entries(picks)){
+        shelves[k]={ids:entries.map(e=>e.row.id),groupId:entries[0]?.row&&
+          ({tags,performers,studios})[k]?.active?.x.id};
+      }
+      try{sessionStorage.setItem(lastKey,JSON.stringify({index,mode,shelves}))}catch{}
+    },[picks,index,mode,tags.active,performers.active,studios.active]);
+    const mix=picks.mixed;
+    return h(Fragment,null,
+      h("section",{className:"sd-group","data-kind":"mixed","aria-label":mixLabel},
+        mix.length?h("div",{className:"sd-shelf recommendations-container"},
+          h(NativeCards,{rows:mix.map(x=>x.row),shelf:{
+            heading:mix[0].score?mixLabel:t("Explore · no weighted matches","Découvrir · aucune correspondance pondérée"),
+            url:route+"?mixed=1"
+          }})):h("p",null,t("No other eligible scenes","Aucune autre scène éligible"))),
+      h("div",{className:"sd-line"},modeField),
+      ...[tags,performers,studios].map(s=>h(Shelf,{...s,key:s.kind,p,t,candidates:picks[s.kind].map(x=>x.row)})));
+  }
+  function useShelf(kind,p,list,top,mode){
+    const [q,search]=useState(""),[selected,select]=useState("");
+    const eligible=x=>kind!=="performers"||allowed(p,x);
+    const learned=x=>eligible(x)&&p.history&&weight(p,kind)?(mode!=="classic"&&top[kind]?top[kind].get(x.id):x.affinity)||0:0;
+    const groups=useMemo(()=>{
+      const byId=new Map();
+      for(const entry of list){
+        const {row}=entry;
+        for(const x of row[kind]){
+          if(!byId.has(x.id))byId.set(x.id,{x,entries:[],count:0});
+          const g=byId.get(x.id);
+          g.count++;
+          g.entries.push(entry);
+        }
+      }
+      const likes=new Set(prefs(p,kind).likes);
+      const liked=g=>Number(eligible(g.x)&&likes.has(g.x.id));
+      return [...byId.values()].sort((a,b)=>liked(b)-liked(a)||
+        learned(b.x)-learned(a.x)||b.count-a.count||a.x.name.localeCompare(b.x.name));
+    },[kind,list,p,top,mode]);
+    const matches=groups.filter(g=>g.x.name.toLowerCase().includes(q.toLowerCase()));
+    const active=matches.find(g=>g.x.id===selected)||matches[0];
+    return {kind,q,search,select,eligible,learned,matches,active,pool:active?.entries||empty};
+  }
+  function Shelf({kind,p,t,q,search,select,eligible,learned,matches,active,candidates}){
+    const labels={tags:t("By genre","Par genre"),performers:t("By performer","Par acteur"),studios:t("By studio","Par studio")};
+    const btn=(label,onClick,on=false,key=label)=>h("button",{key,type:"button",onClick,
+      "aria-pressed":on,className:"btn btn-sm "+(on?"btn-primary":"btn-secondary")},label);
+    return h("section",{className:"sd-group","data-kind":kind,"aria-label":labels[kind]},
+      h("div",{className:"sd-line"},
+        h("h4",{className:"mb-0"},labels[kind]),
+        h("input",{className:"form-control form-control-sm",value:q,
+          "aria-label":labels[kind],placeholder:kind==="tags"?t("Search tags","Chercher un tag"):kind==="studios"?t("Search studios","Chercher un studio"):t("Search performers","Chercher un acteur"),
+          onChange:e=>{search(e.target.value);select("")}})),
+      h("div",{className:"sd-chips"},matches.slice(0,12).map(({x})=>btn(x.name,()=>{select(x.id)},active?.x.id===x.id,x.id))),
+      !active?h("p",null,t("No matches in this profile.","Aucun résultat pour ce profil.")):
+      !candidates.length?h("p",null,t("All matches are already shown above or below.","Toutes les scènes correspondantes figurent dans les autres carrousels.")):
+      h("div",{className:"sd-shelf recommendations-container"},
+        h(NativeCards,{key:kind+":"+active.x.id,rows:candidates,shelf:{
+          heading:active.x.name+" · "+(eligible(active.x)&&prefs(p,kind).likes.includes(active.x.id)?
+            t("Preferred","Favori"):learned(active.x)?
+            t("From your viewing history","D’après tes lectures"):t("Explore","Découvrir")),
+          url:route+"?"+new URLSearchParams({[kind]:active.x.id})
+        }})));
+  }
+  function Page({home=false}){
+    const [state,set]=useState(read), [saved,save]=useState(true);
+    const [busy,setBusy]=useState(true), [failed,fail]=useState(false);
+    const [data,load]=useState(null), [tick,reload]=useState(0), [status,show]=useState("");
+    const [seedId,select]=useState(""), [query,search]=useState(""), [filter,filterTags]=useState("");
+    const [pick,choose]=useState(null), [limit,expand]=useState(24);
+    const {profiles,index,lang}=state, p=profiles[index], t=tr(lang);
+    const reset=()=>{choose(null);expand(24)};
+    function update(change){
+      const next={...state,...change};
+      set(next);reset();
+      try {localStorage.setItem(key,JSON.stringify(next));save(true)} catch {save(false)}
+      window.dispatchEvent(new Event("discovery-language"));
+    }
+    const edit=change=>update({profiles:profiles.map((x,i)=>i===index?{...x,...change}:x)});
+    useEffect(()=>{
+      const c=new AbortController();
+      load(null);show("");reset();fail(false);setBusy(true);
+      library(c.signal,show,load,tick<0).then(d=>{
+        if(!c.signal.aborted){load(d);choose(null);setBusy(false)}
+      }).catch(()=>{if(!c.signal.aborted){fail(true);setBusy(false)}});
+      return ()=>c.abort();
+    },[tick]);
+    const [tabId,setTab]=useState("watch"),[term,setTerm]=useState("");
+    useEffect(reset,[tabId]);
+    const rows=data?.rows, seed=tabId==="similar"?rows?.find(x=>x.id===seedId):null;
+    const [kind,setKind]=useState("tags");
+    const names={tags:"Tags",performers:t("Performers","Acteurs"),studios:"Studios"};
+    const current=prefs(p,kind);
+    const options=useMemo(()=>[...(data?.catalog?.[kind]?.values()||[])]
+      .sort((a,b)=>a.name.localeCompare(b.name)),[data,kind]);
+    const params=new URLSearchParams(ReactRouterDOM.useLocation().search);
+    const group=!home&&kinds.find(k=>params.get(k));
+    const groupId=group&&params.get(group);
+    const mixedPage=!home&&params.get("mixed")==="1";
+    const mode=mixedPage?"mixed":p.mode||"mixed";
+    const profile=useMemo(()=>({...p,mode,history:!!data?.history&&p.history,unseen:!!data?.history&&p.unseen}),[p,mode,data?.history]);
+    const top=useMemo(()=>topWeights(rows||[],profile),[rows,profile]);
+    const [lastHome]=useState(readLast);
+    const list=useMemo(()=>{
+      const ranked=rank(rows||[],profile,seed,top);
+      if(!group&&!mixedPage)return ranked;
+      const filtered=group?ranked.filter(({row})=>row[group].some(x=>x.id===groupId)):ranked;
+      if(seed)return filtered;
+      const played=x=>Number(!!x.row.play_count);
+      const ordered=mixedPage?mixedList(rows||[],profile,top,ranked):filtered.sort((a,b)=>played(a)-played(b));
+      const last=lastHome.shelves?.[mixedPage?"mixed":group];
+      if(!last||lastHome.index!==index||(!mixedPage&&(last.groupId!==groupId||lastHome.mode!==mode)))return ordered;
+      const positions=new Map(last.ids.map((id,i)=>[id,i]));
+      return ordered.sort((a,b)=>(positions.get(a.row.id)??99)-(positions.get(b.row.id)??99));
+    },[rows,profile,seed,group,groupId,top,mixedPage,index,lastHome,mode]);
+    const mixed=useMemo(()=>home&&rows?mixedList(rows,profile,top,list):[],[home,rows,profile,top,list]);
+    useEffect(reset,[group,groupId,mixedPage]);
+    const button=(label,onClick,disabled=false,primary=false)=>h("button",{type:"button",
+      className:"btn "+(primary?"btn-primary":"btn-secondary"),onClick,disabled},label);
+    const field=(label,value,onChange,children)=>h("label",null,label,
+      h("select",{className:"form-control",value,onChange:e=>onChange(e.target.value)},children));
+    const input=(label,value,change)=>h("input",{className:"form-control",placeholder:label,
+      "aria-label":label,value,onChange:e=>change(e.target.value)});
+    const line=(...children)=>h("div",{className:"sd-line"},...children);
+    const languageField=field(t("Language","Langue"),lang,lang=>update({lang}),[option("en","English"),option("fr","Français")]);
+    const cacheActions=[
+      button(t("Refresh","Actualiser"),()=>reload(Math.abs(tick)+1),busy),
+      button(t("Rebuild cache","Reconstruire le cache"),()=>reload(-Math.abs(tick)-1),busy),
+      button(t("Clear cache","Vider le cache"),async()=>{
+        try{await snapshot("clear");try{sessionStorage.removeItem(lastKey)}catch{}load(null);fail(false);show(t("Cache cleared. Click Refresh.","Cache vidé. Clique sur Actualiser."))}
+        catch{fail(true)}
+      },busy)];
+    const header=line(h("h2",null,t("Discovery","Découverte")),languageField,...cacheActions);
+    const info=h("small",{className:"d-block mb-3","data-sync":failed?"error":busy?"busy":data?"ready":"empty",role:"status"},
+      failed?t("Sync failed. Results may be stale. Retry with Refresh.","Échec de synchronisation. Résultats potentiellement obsolètes. Clique sur Actualiser."):
+      busy?(data?t("Cached results · updating","Cache local · synchronisation"):t("Loading","Chargement"))+" "+status:
+      data?[(data.storage?t("Cache ready","Cache à jour"):t("Storage unavailable","Stockage indisponible")),
+        t("Scene details","Fiches chargées")+" "+data.fetched,t("Removed","Retraits")+" "+data.removed,
+        t("Activity changes","Activités modifiées")+" "+data.counters].join(" · "):status);
+    const mixLabel=t("Mixed · tags + performers","Mixte · tags + acteurs");
+    const modeField=mixedPage?h(ReactRouterDOM.Link,{to:route},mixLabel+" · "+t("Clear filter","Retirer le filtre")):field(t("Ranking","Classement"),mode,mode=>edit({mode}),[
+      option("mixed",t("Mixed · tags + performers","Mixte · tags + acteurs")),
+      option("tags",t("Weighted tags · Top 10","Tags pondérés · Top 10")),
+      option("classic",t("Classic · all categories","Classique · toutes catégories"))]);
+    const genderOptions=[
+      ["MALE","Male","Homme"],["FEMALE","Female","Femme"],
+      ["TRANSGENDER_MALE","Trans man","Homme trans"],["TRANSGENDER_FEMALE","Trans woman","Femme trans"],
+      ["INTERSEX","Intersex","Intersexe"],["NON_BINARY","Non-binary","Non binaire"],["UNKNOWN","Unspecified","Non renseigné"]];
+    const ignored=p.ignoreGenders||[];
+    const settings=h("section",{className:"sd-panel sd-settings"},
+      h("h4",null,t("Top 10 weights and performer settings","Poids du top 10 et réglages des acteurs")),
+      h("p",null,t("Ignore these genders in performer scores. Videos remain eligible.","Ignorer ces genres dans le poids des acteurs. Les vidéos restent éligibles.")),
+      line(...genderOptions.map(([id,en,fr])=>h("label",{key:id},
+        h("input",{type:"checkbox",value:id,checked:ignored.includes(id),
+          onChange:e=>edit({ignoreGenders:e.target.checked?[...ignored,id]:ignored.filter(v=>v!==id)})})," ",t(en,fr)))),
+      h("div",{className:"sd-tops"},["tags","performers"].map(k=>
+        h("section",{key:k,"data-top":k},h("strong",null,names[k]+" · Top 10"),
+          top[k].size?h("ol",null,[...top[k]].map(([id,n])=>h("li",{key:id},
+            h("div",null,h("span",null,data?.catalog[k].get(id)?.name),h("b",null,(100*n).toFixed(1)+" %")),
+            h("progress",{max:1,value:n,"aria-label":data?.catalog[k].get(id)?.name})))):
+          h("p",null,t("No weighted history","Aucun historique pondéré"))))),
+      h("small",null,t("Shares within each top 10. Mixed ranking uses both lists. Classic ranking uses all categories.",
+        "Parts dans chaque top 10. Le mode mixte utilise les deux listes. Le mode classique utilise toutes les catégories.")));
+    if(home)return h("section",{className:"sd-page sd-home"},
+      line(h("h3",null,t("Recommended for you","Recommandations pour toi")),
+        h(ReactRouterDOM.Link,{to:route},t("Preferences","Préférences")+" · "+p.name)),
+      (busy||failed||!data||!data.storage)&&info,
+      data&&h(HomeRows,{list,mixed,p:profile,top,mode,t,modeField,mixLabel,index}));
+    if(!data)return h("main",{className:"sd-page"},header,info);
+    const toggle=(k,label)=>h("label",null,h("input",{type:"checkbox",checked:data.history&&p[k],
+      disabled:!data.history,onChange:e=>edit({[k]:e.target.checked})})," ",label);
+    function changeTag(id,value){
+      const change={};
+      for(const k of ["likes","skip"]) change[k]=value===k?[...current[k],id]:current[k].filter(x=>x!==id);
+      edit(kind==="tags"?change:{[kind]:change});
+    }
+    const matching=[],q=query.toLowerCase();
+    for(const s of rows){
+      if(s.id===query || s.title.toLowerCase().includes(q)) matching.push(s);
+      if(matching.length===100) break;
+    }
+    if(seed&&!matching.includes(seed)) matching.unshift(seed);
+    const visibleTags=options.filter(x=>x.name.toLowerCase().includes(filter.toLowerCase()));
+    function card({row,score},native){
+      const reasons=kinds.map(k=>{
+        if(!weight(p,k)||(!seed&&!used(mode,k))) return null;
+        const values=items(row,k).filter(x=>k!=="performers"||allowed(p,x));
+        const hits=values.filter(x=>seed?items(seed,k).some(y=>y.id===x.id):prefs(p,k).likes.includes(x.id));
+        const learned=!seed && data.history && p.history ? values.filter(x=>mode==="classic"?x.affinity:top[k]?.has(x.id)):[];
+        const reason=(label,a)=>a.length?h("div",null,label+" · "+a.map(x=>x.name).join(", ")):null;
+        return h(Fragment,{key:k},reason(names[k]+(seed?"":t(" · Preferred"," · Préférés")),hits),
+          reason(names[k]+t(" · History"," · Historique"),learned));
+      });
+      return h("article",{className:"sd-result",key:row.id},native,
+        h("details",{className:"sd-text"},h("summary",null,t("Why this scene?","Pourquoi cette scène ?")),
+          seed&&h("b",null,Math.round(score)+"% "+t("similarity","de similarité")),
+          reasons,!score&&t("Explore · no match","Exploration · aucune correspondance"),
+          data.history&&h("small",null,t("Estimated plays","Lectures estimées")+" ("+
+            (threshold(row.duration)<300?"≥ 80 %":"≥ 5 min")+") · "+row.play_count,
+            coverage(row)!==null&&(" · ≈ "+Math.round(100*coverage(row))+" % "+t("per play","par lecture")),
+            row.dates?.length>0&&(" · "+new Date(row.dates[0]).toLocaleDateString(lang)))),
+        button(t("More like this","Scènes similaires"),()=>{setTab("similar");select(row.id);search("");reset();window.scrollTo(0,0)}));
+    }
+    const needle=term.trim().toLowerCase();
+    const results=tabId==="watch"&&needle?list.filter(({row})=>row.id===needle||row.title.toLowerCase().includes(needle)):list;
+    const displayed=pick?[pick]:results.slice(0,limit);
+    const matchesById=new Map(displayed.map(x=>[x.row.id,x]));
+    const profileField=field(t("Profile","Profil"),index,v=>update({index:+v}),profiles.map((x,i)=>option(i,x.name)));
+    const panel=(title,...children)=>h("section",{className:"sd-panel"},h("h4",null,title),...children);
+    const tab=(id,label)=>h("button",{type:"button","data-tab":id,"aria-pressed":tabId===id,
+      onClick:()=>setTab(id)},label);
+    const navigation=h("nav",{className:"sd-tabs"},
+      tab("watch",t("Recommendations","Recommandations")),
+      tab("similar",t("Similar scenes","Scènes similaires")),
+      tab("taste",t("My tastes","Mes goûts")),
+      tab("recap",t("Recap","Bilan")),
+      tab("profile",t("Settings","Réglages")));
+    const preferences=h(Fragment,null,
+      panel(t("Active profile","Profil actif"),line(
+        button(t("New profile","Nouveau profil"),()=>{
+          const name=window.prompt(t("Profile name","Nom du profil"))?.trim();
+          if(name)update({profiles:[...profiles,fresh(name)],index:profiles.length});
+        }),button(t("Delete profile","Supprimer le profil"),()=>{
+          if(window.confirm(t("Delete","Supprimer")+" "+p.name+" ?"))update({profiles:profiles.filter((_,i)=>i!==index),index:0});
+        },profiles.length===1),toggle("history",t("Learn from viewing","Apprendre de mes lectures")))),
+      panel(t("Profile weights","Pondération du profil"),
+        line(...kinds.map(k=>h("div",{key:k},field(names[k],weight(p,k),
+          v=>edit({weights:{...p.weights,[k]:+v}}),
+          Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))))),
+          button(t("Reset weights","Poids par défaut"),()=>edit({weights:defaults})))),
+      panel(t("Preferences and exclusions","Préférences et exclusions"),
+        line(field(t("Category","Catégorie"),kind,k=>{setKind(k);filterTags("")},kinds.map(k=>option(k,names[k]))),
+          input(t("Filter by name","Filtrer par nom"),filter,filterTags),
+          h("span",null,"+"+current.likes.length+" / −"+current.skip.length+" · "+Math.min(100,visibleTags.length)+" / "+visibleTags.length)),
+        h("div",{className:"sd-tags"},visibleTags.slice(0,100).map(({id,name})=>h("div",{key:id},
+          field(name,current.likes.includes(id)?"likes":current.skip.includes(id)?"skip":"",v=>changeTag(id,v),
+            [option("",t("Neutral","Neutre")),option("likes",t("Prefer","Favoriser")),option("skip",t("Exclude","Exclure"))]))))),
+      h(JournalControl,{t}),
+      panel(t("Browser cache","Cache du navigateur"),info,line(...cacheActions)));
+    const toolbar=h("div",{className:"sd-tools"},line(
+      tabId==="similar"?h(Fragment,null,
+        input(t("Title or ID · first 100","Titre ou ID · 100 premiers"),query,search),
+        field(t("Reference scene","Scène de référence"),seed?.id||"",id=>{select(id);reset()},
+          [option("",t("Select a scene","Choisir une scène")),...matching.map(x=>option(x.id,"#"+x.id+" "+x.title))])):
+        h(Fragment,null,modeField,input(t("Search results by title or ID","Filtrer par titre ou ID"),term,v=>{setTerm(v);reset()})),
+      toggle("unseen",t("Zero plays only","Sans lecture uniquement")),
+      button(t("Surprise me","Au hasard"),()=>choose(draw(results,pick?.row.id)),!results.length||tabId==="similar"&&!seed,true),
+      pick&&button(t("Show all","Tout afficher"),reset)));
+    return h("main",{className:"sd-page sd-discovery"},
+      line(h("h2",null,t("Discovery","Découverte")),profileField,languageField,
+        button(t("Refresh","Actualiser"),()=>reload(Math.abs(tick)+1),busy)),
+      navigation,
+      tabId!=="profile"&&(busy||failed||!data.storage)&&info,
+      !saved&&h("p",{role:"alert"},t("Storage unavailable. Changes are temporary.","Stockage indisponible. Changements temporaires.")),
+      !data.history&&h("p",null,t("Play counts unavailable","Compteurs de lecture indisponibles")),
+      tabId==="profile"?preferences:tabId==="recap"?h(Recap,{rows,t,lang}):tabId==="taste"?settings:h(Fragment,null,
+        group&&h(ReactRouterDOM.Link,{to:route},(data.catalog[group].get(groupId)?.name||groupId)+" · "+t("Clear filter","Retirer le filtre")),
+        toolbar,
+        tabId==="similar"&&!seed?h("p",null,t("Choose a reference scene to compare tags, performers and studios.","Choisis une scène pour comparer les tags, les acteurs et les studios.")):
+        h(Fragment,null,
+          h("div",{className:"sd-total"},t("Scenes","Scènes")+" · "+results.length.toLocaleString(lang)+" / "+rows.length.toLocaleString(lang)),
+          !results.length&&t("No matches. Check your search or filters.","Aucun résultat. Vérifie ta recherche ou tes filtres."),
+          h("section",{className:"sd-cards"},h(NativeCards,{rows:displayed.map(x=>x.row),render:(row,native)=>card(matchesById.get(row.id),native)})),
+          !pick&&results.length>limit&&button(t("Show more","Voir plus"),()=>expand(limit+24)))));
+  }
+  function Menu(){
+    const [lang,set]=useState(()=>read().lang);
+    useEffect(()=>{
+      const sync=()=>set(read().lang);
+      window.addEventListener("discovery-language",sync);
+      return ()=>window.removeEventListener("discovery-language",sync);
+    },[]);
+    return h(Bootstrap.Nav.Link,{as:"div",eventKey:route,className:"col-4 col-sm-3 col-md-2 col-lg-auto"},
+      h(ReactRouterDOM.NavLink,{to:route,exact:true,activeClassName:"active",
+        className:"btn minimal p-4 p-xl-2 d-flex d-xl-inline-block flex-column justify-content-between align-items-center"},
+        h("svg",{viewBox:"0 0 32 32",width:"1em",height:"1em","aria-hidden":true,
+          className:"svg-inline--fa nav-menu-icon d-block d-xl-inline mb-2 mb-xl-0"},
+          h("circle",{cx:16,cy:16,r:14,stroke:"currentColor",strokeWidth:3,fill:"none"}),
+          h("path",{d:"M25 7 19 19 7 25 13 13Z M16 14a2 2 0 1 0 .01 0",fill:"currentColor",fillRule:"evenodd"})),
+        h("span",null,tr(lang)("Discovery","Découverte"))));
+  }
+  api.patch.after("FrontPage",(...args)=>h(Fragment,null,h(Page,{home:true}),args.at(-1)));
+  api.register.route(route,Page);
+  api.patch.before("MainNavBar.MenuItems",props=>[{...props,children:h(Fragment,null,props.children,h(Menu))}]);
+})();

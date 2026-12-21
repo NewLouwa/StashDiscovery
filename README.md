@@ -1,0 +1,102 @@
+# Stash Discovery 0.7.1
+
+[Français](fr/README.md)
+
+Personalized Home carousels, similar scenes, weighted picks and a viewing recap for Stash. The native web player counts a play at five minutes, or 80% for shorter videos, when activity tracking is enabled. The optional session journal is shared across the instance and starts disabled.
+
+## Install or update
+
+1. In **Settings → Plugins → Available Plugins**, add the **NewLouwa** source once. Leave the local path empty to keep the default installation folder.
+
+   `https://newlouwa.github.io/Stash-Plugins/index.yml`
+
+2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
+3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
+
+**Manual fallback** — Extract [discovery-0.7.1.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.7.1/discovery-0.7.1.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+
+Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
+
+![Discovery Recap with fictional data from an isolated Docker instance](docs/recap-en.png)
+
+## Rotation and play counts
+
+The four home carousels share a weighted draw without replacement by scene ID. Within the same playback and match priority, scenes missing from the previous screen come first. Restrictive filters can shorten rows or cause repeats across loads. The tab keeps the last picked IDs in session storage for rotation and View All. Clearing the cache also clears them in this tab.
+
+In Stash 0.32.1's native web player with activity tracking enabled, Discovery replaces the automatic percentage threshold with 80% of the duration for videos shorter than five minutes and 300 seconds for all others, including unknown durations. The native player measures elapsed playback in whole seconds. A two-minute video qualifies at 96 seconds. Elapsed time and resume points still save below the threshold. Pausing preserves elapsed time, seeking adds none and a new session starts at zero. Only one play counts per session. Disabled tracking stays disabled. Other clients, external players and manual counts are outside this rule. Verify player compatibility after upgrading Stash.
+
+For ranking and filters the estimated play count is limited by both the Stash count and the number of complete threshold intervals in accumulated time. Either missing time or zero plays gives no signal. This cannot recover individual historical session lengths. Existing history is untouched.
+
+## Ranking modes
+
+Four carousels appear on Home. The first always combines weighted tags and performers across the library without a selection. It prioritizes unseen positive matches. With no matches it offers eligible videos to explore. View All keeps that order without changing your profile. The selector below controls the remaining three carousels by genre, performer and studio.
+
+In Discovery, **Recommendations** filters by title or ID. Expand Why this scene? for match reasons. **Similar scenes** compares a reference video. **My tastes** displays top ten weights and gender controls. **Settings** groups profiles, ranking weights, favorites, exclusions and cache controls.
+
+- **Mixed** is the default, including after upgrading a profile with no saved mode. It combines the top ten tags and top ten performers using your profile weights.
+- **Weighted tags** uses the top ten tags only for history. Preferred tags still add points.
+- **Classic** scores all enabled categories including studios, as in 0.4.3. Similarity always uses the separate metadata comparison below.
+
+Each tag receives the viewing signal described below. Each video’s performer signal is split equally among its eligible performers. Each top ten is normalized separately to 100%. These shares describe viewing affinity, not a probability. Matching shares add up within each category. Manual favorites add four points per matching entry in enabled scoring categories, then category weights apply. The studio carousel selects studios using favorites and viewing history even in mixed and tag modes. The selected ranking determines video order within all three carousels.
+
+In Discovery, open **My tastes** to see the lists or ignore any combination of Stash gender values. No gender is ignored initially. Unknown is a separate option. Ignored performers receive no weight in ranking, similarity or performer selection. They remain searchable and their scenes remain eligible. Explicit exclusions still block scenes. Gender metadata is read from Stash and stored with the local dictionary.
+
+## Home recommendations
+
+Use the Stash carousel’s side arrows or swipe on a touchscreen. **View All** opens Discovery filtered to the selected genre, performer or studio. **Clear filter** returns to the full list. Native controls follow the Stash interface language.
+
+Both the widget and the Discovery page use Stash's native SceneCard and fetch card metadata for the displayed results through the Stash Apollo client. Card actions, previews and visible details follow the installed Stash interface. The Discovery page keeps match explanations and the similarity button below each card. Tested with Stash 0.32.1.
+
+The widget above the native home sections uses the active Discovery profile. The **By genre** carousel (scene tags) appears above **By performer**. Each has its own search, selection and arrows. Search the eligible names and select a chip. Up to 12 groups are shown at once. Preferred groups come first, then viewing affinity when enabled, then group size. The shelf offers up to 12 ranked videos in Stash’s native carousel, prioritizing those with neither a play count nor recorded time. The link opens the native scene. Use Discovery to change profiles, preferences, exclusions or learning. Counters are shared across profiles.
+
+## How viewing affects ranking
+
+See [Stash activity tracking](https://docs.stashapp.cc/in-app-manual/interface/#activity-tracking) for the underlying settings.
+
+Estimated average watched fraction = cumulative seconds / (first file duration × max(1, play count)), capped at 100%. Stash does not expose unique watched segments or a duration for each counted play here. Repeats, partial views, manual counts and multiple files may skew this estimate. Resume position is ignored.
+
+| Estimated fraction | Contribution | Age of each dated play | Multiplier |
+|---|---:|---|---:|
+| Under 5% | 0 | Under 7 days | 1 |
+| 5 to under 20% | 0.1 | 7 to under 30 days | 0.85 |
+| 20 to under 50% | 0.4 | 30 to under 90 days | 0.65 |
+| 50 to under 80% | 0.8 | 90 to under 180 days | 0.45 |
+| 80% or more | 1 | 180 days or more | 0.25 |
+
+The two scales apply independently. Multiply the contribution by the sum of age multipliers for up to three recent plays. Missing dates get no decay. Turn off **Learn from viewing** to remove these contributions. Similarity still uses metadata only.
+
+## Profiles and ranking
+
+Existing 0.1 profiles keep their saved settings. **Profile weights** applies to both modes. Defaults are tags 5, performers 3 and studios 2. Set a weight from 0 to 10 or reset the current profile. Zero turns off scoring for that category. Exclusions always apply, even at zero. With everything off, recommendations tie and there are no similar scenes.
+
+Open **Preferences and exclusions**, choose a category and search by name. Up to 100 matches appear at a time. Prefer or exclude individual entries. The cards list matches by category and distinguish your choices from playback signals.
+
+- **Classic** gives four points per preferred match. With play history on, each scene contributes up to three plays to each of its tags, performers and studio. Within each category, divide each total by the category maximum and sum the matching values, capped at three points per category. Multiply each category score by its weight, sum and divide by five. A played scene may influence its own score. **Zero plays only** hides played scenes while retaining their signals. Both playback controls require counters.
+- **Similar to** accepts a title or ID search (first 100 results). You can also choose **More like this**. For each enabled category present on the source, divide the number of shared entries by the number of distinct entries across both scenes. The displayed percentage is the weighted mean. A missing candidate category scores zero. Exclude the source and scenes without overlap. Preferences and playback do not boost similarity. Exclusions and zero-play filtering still apply.
+- **Surprise me** draws with weight 1 + score and avoids immediate repeats when possible.
+
+## Local cache
+
+After checking Stash access, Discovery displays the last IndexedDB snapshot while it syncs. **Refresh** repeats this check. Each sync reads a compact list of all scene IDs, timestamps and play counts, plus tag, performer and studio names. Only new or changed scene details are fetched in batches of 500. Missing IDs are removed. Counter changes do not require a new timestamp. A changed snapshot is written as a single transaction. If storage fails the results remain usable for this session.
+
+**Rebuild cache** forces a fresh download. Use it after restoring a database or changing associations or filenames without changing scene timestamps. If the library changes mid-sync, refresh again. A failed sync may leave stale results visible with a warning.
+
+**Clear cache** removes the snapshot, leaving preferences intact. The browser stores scene titles or fallback filenames, IDs, timestamps, relationships, names and play counts locally. No video or thumbnail files are stored by the plugin. Discovery profiles in the same browser profile share this data for this site and base path. Clear it before switching users or uninstalling. Remove the stash-discovery.v1 local storage entry separately to reset profiles. Library sync is read-only. Recap uses Stash plugin operations for session summaries and optional recording.
+
+## Recap
+
+Historical rankings use cumulative Stash history before profile preferences. Each percentage is a share of the ten displayed scores in that category. Studio percentages are for display. Exact past sessions cannot be reconstructed.
+
+Enable recording separately in each browser under Recap or Settings. Off by default. This records future scene playback in the Stash web player. Pauses and periodic updates save progress. Closing the page may lose the last seconds. Turning it off stops new tracking in that browser and leaves existing data intact.
+
+With the default installation path, the first write creates `config/discovery-sessions.sqlite3` outside the plugin folder. It holds a random session ID, scene ID, estimated start and update times, playback seconds and video duration. Anyone with access to Discovery on this instance can see combined summaries across browsers and profiles. Records older than 400 days expire on the next write. Clearing the browser cache or uninstalling leaves the journal on the server.
+
+Choose 7, 30, 90, 365 or 400 days to rank by recorded playback time. At least one session starting in the window must reach 5 minutes or 80% for clips shorter than 5 minutes. All sessions in that window for qualifying scenes contribute time. Performers split the credit equally.
+
+Version 0.4 rebuilds old snapshots once. Home and Discovery sync cumulative playback and play dates. Queries read play history. The cache retains the latest three dates per scene, first file duration and accumulated seconds even with learning off.
+
+## Local checks
+
+Three synthetic videos for playback, home filters, search, French, native sections and 390 px layout. Separately tested the Discovery page in Edge with Stash 0.32.1 and 100,000 metadata-only SQLite scenes over real GraphQL. Cold load 20.01 s. Two warm opens showed cards in 1.09 and 0.90 s and completed syncing in 7.60 and 6.87 s. Adding, removing, editing a title, renaming a tag and recording a play required two detail records. Playback tests ran on the same machine concurrently. Other servers may differ.
+
+Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs` from the plugin directory with Node 20+.
