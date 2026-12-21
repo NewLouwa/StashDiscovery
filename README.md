@@ -1,8 +1,14 @@
-# Stash Discovery 0.9.7
+# Stash Discovery 0.9.8
 
 [Français](fr/README.md)
 
 Personalized Home carousels, similar scenes, weighted picks and a viewing recap for Stash. The native web player counts a play at five minutes, or 80% for shorter videos, when activity tracking is enabled. The optional session journal is shared across the instance and starts disabled.
+
+## Never started only
+
+Enabled by default for new and existing profiles. Uncheck it in **Settings** or **For you** to allow started scenes for that profile. Home, For you, similar scenes and both API v1 lists exclude scenes with a positive play count, playback duration or resume position, a last play date or any play history. Missing activity data can leave lists empty. Short lists never backfill with started scenes. Learning still uses the viewing thresholds.
+
+Each sync refreshes the started flag before displaying results. The tab keeps one combination model in memory while effective frequencies and evidence stay identical. Clearing the cache also discards this model.
 
 ## Adaptive links and tag combinations
 
@@ -69,7 +75,7 @@ To replace the grid on one page, call `const release = window.StashDiscovery.cla
 2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
 3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
 
-**Manual fallback** — Extract [discovery-0.9.7.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.7/discovery-0.9.7.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+**Manual fallback** — Extract [discovery-0.9.8.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.8/discovery-0.9.8.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
 
 Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
 
@@ -127,15 +133,15 @@ Existing 0.1 profiles keep their saved settings. **Profile weights** applies to 
 
 Open **Preferences and exclusions**, choose a category and search by name. Up to 100 matches appear at a time. Prefer or exclude individual entries. The cards list matches by category and distinguish your choices from playback signals.
 
-- **Classic** gives four points per preferred match. With play history on, each scene contributes up to three plays to each of its tags, performers and studio. Within each category, divide each total by the category maximum and sum the matching values, capped at the view weight divided by ten per category. Multiply each category score by its weight, sum and divide by five. A played scene may influence its own score. **Zero plays only** hides played scenes while retaining their signals. Both playback controls require counters.
+- **Classic** gives four points per preferred match. With play history on, each scene contributes up to three plays to each of its tags, performers and studio. Within each category, divide each total by the category maximum and sum the matching values, capped at the view weight divided by ten per category. Multiply each category score by its weight, sum and divide by five. A played scene may influence its own score. **Never started only** preserves learning signals.
 - **Similar to** accepts a title or ID search (first 100 results). You can also choose **More like this**. For each enabled category present on the source, divide the combined weight of shared entries by the combined weight of distinct entries across both scenes. The displayed percentage is the weighted mean. A missing candidate category scores zero. Exclude the source and scenes without overlap. Preferences and playback do not boost similarity. Exclusions and zero-play filtering still apply.
 - **Surprise me** draws with weight 1 + score and avoids immediate repeats when possible.
 
 ## Local cache
 
-After checking Stash access, Discovery displays the last IndexedDB snapshot while it syncs. **Refresh** repeats this check. Each sync reads a compact list of all scene IDs, timestamps and play counts, plus tag, performer and studio names. Only new or changed scene details are fetched in batches of 500. Missing IDs are removed. Counter changes do not require a new timestamp. A changed snapshot is written as a single transaction. If storage fails the results remain usable for this session.
+After checking Stash access, Discovery updates the IndexedDB snapshot before showing results. **Refresh** repeats this check. Each sync reads a compact list of all scene IDs, timestamps and play counts, plus tag, performer and studio names. Only new or changed scene details are fetched in batches of 500. Missing IDs are removed. Counter changes do not require a new timestamp. A changed snapshot is written as a single transaction. If storage fails the results remain usable for this session.
 
-**Rebuild cache** forces a fresh download. Use it after restoring a database or changing associations or filenames without changing scene timestamps. If the library changes mid-sync, refresh again. A failed sync may leave stale results visible with a warning.
+**Rebuild cache** forces a fresh download. Use it after restoring a database or changing associations or filenames without changing scene timestamps. If the library changes mid-sync, refresh again. If sync fails, retry before browsing.
 
 **Clear cache** removes the snapshot, leaving preferences intact. The browser stores scene titles or fallback filenames, IDs, timestamps, relationships, names and play counts locally. No video or thumbnail files are stored by the plugin. Discovery profiles in the same browser profile share this data for this site and base path. Clear it before switching users or uninstalling. Remove the stash-discovery.v1 local storage entry separately to reset profiles. Library sync is read-only. Recap uses Stash plugin operations for session summaries and optional recording.
 
@@ -155,4 +161,4 @@ Version 0.4 rebuilds old snapshots once. Home and Discovery sync cumulative play
 
 Three synthetic videos for playback, home filters, search, French, native sections and 390 px layout. Separately tested the Discovery page in Edge with Stash 0.32.1 and 100,000 metadata-only SQLite scenes over real GraphQL. Cold load 20.01 s. Two warm opens showed cards in 1.09 and 0.90 s and completed syncing in 7.60 and 6.87 s. Adding, removing, editing a title, renaming a tag and recording a play required two detail records. Playback tests ran on the same machine concurrently. Other servers may differ.
 
-Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs tests/indirect.cjs tests/combinations.cjs` from the plugin directory with Node 20+.
+Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs tests/indirect.cjs tests/combinations.cjs tests/strict.cjs` from the plugin directory with Node 20+.

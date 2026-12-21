@@ -1,8 +1,14 @@
-# Stash Discovery 0.9.7
+# Stash Discovery 0.9.8
 
 [English](../README.md)
 
 Carrousels personnalisés, scènes similaires, tirage pondéré et bilan de visionnage pour Stash. Si le suivi d’activité est actif, le lecteur web natif compte une vue après cinq minutes ou à 80 % pour une vidéo plus courte. Le journal de sessions facultatif est commun à toute l’instance et désactivé par défaut.
+
+## Jamais commencées uniquement
+
+Cette option est active par défaut pour chaque profil, y compris les anciens. Décoche-la dans **Réglages** ou **Pour toi** pour autoriser les reprises dans ce profil. L’accueil, Pour toi, les scènes similaires et les deux listes de l’API v1 écartent toute scène avec une lecture, une durée lue ou une position de reprise positive, une date de dernière lecture ou un historique non vide. Si les données nécessaires manquent, la liste peut rester vide. Les listes courtes ne sont jamais complétées avec des scènes commencées. Les seuils de visionnage restent applicables à l’apprentissage.
+
+À chaque synchronisation, Discovery actualise l’indicateur de lecture avant d’afficher les résultats. Le modèle des combinaisons reste en mémoire dans l’onglet tant que les fréquences et les signaux utilisés restent identiques. Vider le cache efface aussi ce modèle.
 
 ## Liens adaptatifs et combinaisons de tags
 
@@ -69,7 +75,7 @@ Pour remplacer la grille sur une seule fiche, appelle `const release = window.St
 2. Sélectionne **Stash Discovery** et installe-le. Pour les mises à jour, recherche les nouvelles versions depuis la même source et sélectionne Discovery.
 3. Actualise le navigateur, ouvre **Discovery** dans la grille des catégories et sélectionne **Français** dans **Language**.
 
-**Installation manuelle de secours** — Extrais [discovery-0.9.7.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.7/discovery-0.9.7.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
+**Installation manuelle de secours** — Extrais [discovery-0.9.8.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.8/discovery-0.9.8.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
 
 L’enregistrement des sessions nécessite `python3` avec le module standard sqlite3 sur le serveur Stash. Les deux sont inclus dans l’image Docker officielle Stash v0.32.1 testée. L’enregistrement est désactivé par défaut.
 
@@ -127,15 +133,15 @@ Les profils de la v0.1 conservent leurs réglages. **Pondération du profil** s�
 
 Ouvre **Préférences et exclusions**, choisis une catégorie puis filtre par nom. La liste affiche jusqu’à 100 résultats à la fois. Tu peux favoriser ou exclure chaque entrée. Les cartes distinguent tes choix des correspondances liées aux lectures, catégorie par catégorie.
 
-- **Classique** attribue quatre points par correspondance favorisée. Si l’historique est actif, chaque scène apporte jusqu’à trois lectures à chacun de ses tags, acteurs et studio. Dans chaque catégorie, le plugin divise les totaux par le plus élevé et additionne les valeurs correspondantes, dans la limite du poids des vues divisé par dix par catégorie. Il multiplie chaque score par son poids, additionne le tout et divise par cinq. Une scène lue peut contribuer à son score. **Sans lecture uniquement** masque ces scènes en conservant leur influence. Les deux options nécessitent des compteurs.
+- **Classique** attribue quatre points par correspondance favorisée. Si l’historique est actif, chaque scène apporte jusqu’à trois lectures à chacun de ses tags, acteurs et studio. Dans chaque catégorie, le plugin divise les totaux par le plus élevé et additionne les valeurs correspondantes, dans la limite du poids des vues divisé par dix par catégorie. Il multiplie chaque score par son poids, additionne le tout et divise par cinq. Une scène lue peut contribuer à son score. **Jamais commencées uniquement** conserve ces signaux.
 - **Similaire à** permet de chercher un titre ou un identifiant parmi les 100 premiers résultats. Tu peux aussi cliquer sur **Scènes similaires**. Pour chaque catégorie active renseignée sur la scène de départ, le plugin divise le poids des éléments communs par le poids des éléments distincts des deux scènes réunies. Le pourcentage affiché est la moyenne pondérée. Si la scène candidate ne renseigne pas cette catégorie, elle y obtient zéro. La scène de départ et les scènes sans correspondance sont écartées. Les favoris et les lectures ne majorent pas la similarité. Les exclusions et le filtre de lecture restent actifs.
 - **Au hasard** donne à chaque scène un poids égal à 1 plus son score et évite les répétitions immédiates quand le choix le permet.
 
 ## Cache local
 
-Après vérification de l’accès à Stash, Discovery affiche la dernière copie IndexedDB pendant la synchronisation. **Actualiser** relance ce contrôle. À chaque ouverture, le plugin lit un index de toutes les scènes (identifiants, dates de modification et compteurs), ainsi que les noms des tags, acteurs et studios. Il demande uniquement les fiches nouvelles ou modifiées par lots de 500. Il retire les identifiants disparus et actualise les compteurs même si la date de modification ne change pas. Si les données changent, il réécrit la copie locale en une seule transaction. Si le stockage échoue, les résultats restent disponibles pour la session.
+Après vérification de l’accès à Stash, Discovery actualise la copie IndexedDB avant l’affichage. **Actualiser** relance ce contrôle. À chaque ouverture, le plugin lit un index de toutes les scènes (identifiants, dates de modification et compteurs), ainsi que les noms des tags, acteurs et studios. Il demande uniquement les fiches nouvelles ou modifiées par lots de 500. Il retire les identifiants disparus et actualise les compteurs même si la date de modification ne change pas. Si les données changent, il réécrit la copie locale en une seule transaction. Si le stockage échoue, les résultats restent disponibles pour la session.
 
-**Reconstruire le cache** force un téléchargement complet. Utilise cette option après une restauration de base ou des changements de liens ou de noms de fichiers sans mise à jour des dates de modification des scènes. Si la bibliothèque change pendant la synchronisation, actualise à nouveau. En cas d’échec, les résultats précédents peuvent rester visibles avec un avertissement.
+**Reconstruire le cache** force un téléchargement complet. Utilise cette option après une restauration de base ou des changements de liens ou de noms de fichiers sans mise à jour des dates de modification des scènes. Si la bibliothèque change pendant la synchronisation, actualise à nouveau. En cas d’échec, relance la synchronisation.
 
 **Vider le cache** efface la copie et conserve les préférences. Le navigateur stocke les titres ou noms de fichiers de remplacement, identifiants, dates de modification, associations, noms et compteurs de lecture. Le plugin ne conserve ni vidéos ni miniatures. Les profils Discovery du même navigateur sur ce site et ce chemin partagent ces données. Vide le cache avant de changer d’utilisateur ou de désinstaller le plugin. Supprime séparément l’entrée stash-discovery.v1 du stockage local pour réinitialiser les profils. La synchronisation du catalogue se fait en lecture seule. Bilan utilise les opérations de plugin Stash pour consulter les statistiques et enregistrer les sessions sur demande.
 
@@ -155,4 +161,4 @@ Le passage à la v0.4 recharge les fiches une fois. L’accueil et Discovery syn
 
 Sur trois vidéos synthétiques, vérification du lecteur, des filtres du widget, de la recherche, du français, du maintien des rubriques natives et de la largeur mobile de 390 px. Test séparé de la page Discovery dans Edge avec Stash 0.32.1 et 100 000 fiches SQLite sans fichiers, via GraphQL réel. Premier chargement en 20,01 s. Deux réouvertures avec premières cartes en 1,09 et 0,90 s, synchronisations en 7,60 et 6,87 s. Après ajout, suppression, changement de titre, renommage de tag et lecture, deux fiches détaillées rechargées. Le test de lecture tournait également sur la machine. Ces mesures ne prédisent pas le délai sur un autre serveur.
 
-Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs tests/indirect.cjs tests/combinations.cjs`.
+Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs tests/indirect.cjs tests/combinations.cjs tests/strict.cjs`.

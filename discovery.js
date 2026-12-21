@@ -179,11 +179,22 @@
   }
 
 
+  function migrateProfile({unseen,...p}){
+    return {...p,strictUnplayed:p.strictUnplayed!==false};
+  }
+  function isStarted(row){
+    return row.started===true || row.play_count>0 || row.play_duration>0 ||
+      row.resume_time>0 || !!row.play_history?.length || !!row.dates?.length ||
+      Date.parse(row.last_played_at)>0;
+  }
+  let combinationCache;
+  function clearCombinationCache(){combinationCache=undefined}
+
   // Learn from distinct scenes, never from other inferred preferences.
   function tagCombinations(rows,p,now=Date.now()){
     const cap=Math.max(0,Math.min(10,Number(p.comboWeight??3)||0))/10;
     const emptyModel={best:()=>null,list:[]};
-    if(!cap||!weight(p,"tags"))return emptyModel;
+    if(!rows.length||!cap||!weight(p,"tags"))return emptyModel;
     const blocks=kinds.map(k=>new Set(prefs(p,k).skip));
     const frequency=new Map(),evidence=[],seen=new Set();
     let count=0;
@@ -199,7 +210,12 @@
       const value=rating<0?rating:Math.min(1,rating+views+os);
       if(value)evidence.push({tags,value});
     }
-    if(evidence.length<2)return emptyModel;
+    if(evidence.length<2){clearCombinationCache();return emptyModel}
+    // One in-memory entry. Compare exact effective inputs, including decay and exclusions.
+    const signature=JSON.stringify([cap,count,[...frequency],
+      evidence.map(({tags,value})=>[tags.map(t=>t.id),value])]);
+    if(combinationCache?.signature===signature)return combinationCache.model;
+    clearCombinationCache();
     // Dense local indices keep the pair and triple keys compact.
     const ids=[...frequency.keys()].filter(id=>frequency.get(id)>=2)
       .sort((a,b)=>frequency.get(a)-frequency.get(b)||String(a).localeCompare(String(b)));
@@ -275,7 +291,9 @@
     }
 
 
-    return {best,list};
+    const model={best,list};
+    combinationCache={signature,model};
+    return model;
   }
 
 
@@ -380,7 +398,7 @@
     });
     const result=[];
     scenes: for(const row of rows){
-      if(row.id===seed?.id || (profile.unseen && row.play_count!==0)) continue;
+      if(row.id===seed?.id || ((profile.strictUnplayed??profile.unseen) && (row.started==null&&row.play_count==null || isStarted(row)))) continue;
       let total=0,denom=0;
       for(const {k,w,nativeOnly,liked,blocked,affinity,source,sourceWeight} of groups){
         const values=items(row,k);
@@ -576,7 +594,7 @@
   }
   const api = globalThis.PluginApi;
   if (!api) {
-    if (typeof module !== "undefined") module.exports={tagCombinations,indirectWeights,nativePoints,sceneLists,qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
+    if (typeof module !== "undefined") module.exports={migrateProfile,isStarted,clearCombinationCache,tagCombinations,indirectWeights,nativePoints,sceneLists,qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
     return;
   }
   function attachTracker(event){
@@ -929,11 +947,11 @@
       historic&&available&&h(OPanel,{report:os,annual,year,setYear,t,lang,launch:open}),
       h(JournalControl,{t}));
   }
-  const fresh=name=>({name,likes:[],skip:[],history:true,unseen:false});
+  const fresh=name=>({name,likes:[],skip:[],history:true,strictUnplayed:true});
   function read() {
     try {
       const s=JSON.parse(localStorage.getItem(key));
-      if (s?.profiles?.[s.index]) return s;
+      if (s?.profiles?.[s.index]) return {...s,profiles:s.profiles.map(migrateProfile)};
     } catch {}
     return {lang:"en",index:0,profiles:[fresh("1")]};
   }
@@ -960,7 +978,7 @@
     const catalog=Object.fromEntries(kinds.map(k=>[k,new Map()]));
     const rows=records.map(([id,stamp,play_count,title,...links])=>{
       const count=qualified(play_count,links[4],links[3]);
-      const row={id,title,play_count:count,duration:links[3],play_duration:count?links[4]:0,dates:count?links[5]:[]};
+      const row={id,title,started:links[6],play_count:count,duration:links[3],play_duration:count?links[4]:0,dates:count?links[5]:[]};
       row.signal=history?signalFor(row):0;
       kinds.forEach((k,i)=>{
         const map=catalog[k];
@@ -978,7 +996,7 @@
     return {rows,catalog,history};
   }
 
-  async function library(signal,progress,preview,force){
+  async function library(signal,progress,force){
     async function query(body){
       const response=await fetch(new URL("graphql",base),{
         method:"POST",signal,headers:{"Content-Type":"application/json"},
@@ -996,18 +1014,12 @@
     let cached=null,storage=true;
     try {cached=JSON.parse(raw||"null")} catch {}
     signal.throwIfAborted();
-    let previous;
-    if(cached?.schema!==4)cached=null;
-    if(cached?.names?.genders){
-      try {
-        previous=materialize(cached.records,cached.names,cached.history);
-        preview(previous);
-      }catch{cached=null}
-    }
+    // Reuse metadata only. Never display candidates before fresh playback data arrives.
+    if(![4,5].includes(cached?.schema)||!cached?.names?.genders||!Array.isArray(cached.records))cached=null;
     let history=true,activity=true,os=true,ratings=true;
     // Counters and deletions need not advance a scene timestamp.
     async function index(){
-      const {findScenes:r}=await query("findScenes(filter:{per_page:-1,sort:\"id\",direction:ASC}){count scenes{id updated_at "+(history?(activity?"play_count play_duration play_history":"play_count"):"")+(os?" o_counter o_history":"")+(ratings?" rating100":"")+"}}");
+      const {findScenes:r}=await query("findScenes(filter:{per_page:-1,sort:\"id\",direction:ASC}){count scenes{id updated_at "+(history?(activity?"play_count play_duration play_history resume_time last_played_at":"play_count"):"")+(os?" o_counter o_history":"")+(ratings?" rating100":"")+"}}");
       if(r.scenes.length!==r.count || new Set(r.scenes.map(s=>s.id)).size!==r.count)throw Error("Incomplete index");
       return r.scenes;
     }
@@ -1021,7 +1033,7 @@
         }
       }
     }catch(e){
-      if(!/play_count|play_duration|play_history/.test(e.message))throw e;
+      if(!/play_count|play_duration|play_history|resume_time|last_played_at/.test(e.message))throw e;
       activity=false;
       try{manifest=await index()}catch(err){
         if(!err.message.includes("play_count"))throw err;
@@ -1035,9 +1047,12 @@
     for(const s of manifest){
       const r=old.get(s.id);
       if(!r || r[1]!==s.updated_at)pending.push(s.id);
+      // In strict mode an incomplete activity response cannot prove a scene is fresh.
+      s.started=!activity||s.play_count==null||s.play_duration==null||!Array.isArray(s.play_history)||
+        s.resume_time==null||isStarted(s);
       s.dates=(s.play_history||[]).map(Date.parse).filter(Number.isFinite).sort((a,b)=>b-a).slice(0,3);
       if(r && (r[2]!== (s.play_count??null)||r[8]!== (s.play_duration??null)||
-        String(r[9])!==String(s.dates)))counters++;
+        r[10]!==s.started||String(r[9])!==String(s.dates)))counters++;
     }
     const removed=old.size-manifest.reduce((n,s)=>n+Number(old.has(s.id)),0);
     const batch=500;
@@ -1057,7 +1072,7 @@
     for(const s of manifest){
       const r=old.get(s.id);
       r[2]=s.play_count??null;
-      r[8]=s.play_duration??null;r[9]=s.dates;
+      r[8]=s.play_duration??null;r[9]=s.dates;r[10]=s.started;
       records.push(r);
     }
     // Related entity renames can occur independently of scene edits.
@@ -1079,14 +1094,14 @@
       if(result.count!==result[k].length) throw Error("Incomplete dictionary");
       names[k]=Object.fromEntries(result[k].map(x=>[x.id,x.name||"#"+x.id]));
     }
-    const changed=!cached||pending.length||removed||counters||history!==cached.history||
+    const changed=cached?.schema!==5||pending.length||removed||counters||history!==cached.history||
       JSON.stringify(names)!==JSON.stringify(cached.names);
     signal.throwIfAborted();
     if(changed){
-      try{await snapshot("write",JSON.stringify({schema:4,records,names,history}))}catch{storage=false}
+      try{await snapshot("write",JSON.stringify({schema:5,records,names,history}))}catch{storage=false}
     }
     // Never persist O timestamps or counts in the shared IndexedDB snapshot.
-    const result=changed?materialize(records,names,history):previous;
+    const result=materialize(records,names,history);
     // Attach feedback only after writing the metadata snapshot.
     for(const k of kinds){
       for(const entry of dictionaries["find"+k[0].toUpperCase()+k.slice(1)][k]){
@@ -1100,7 +1115,7 @@
       const i=positions.get(s.id);
       rows[i]={...rows[i],rating100:s.rating100,os:Math.max(oDates.length,s.o_counter||0),oDates};
     }
-    return {...result,rows,os,ratings,favorites,scores,fetched:pending.length,removed,counters,storage};
+    return {...result,rows,activity,os,ratings,favorites,scores,fetched:pending.length,removed,counters,storage};
   }
   const tr=lang=>(en,fr)=>lang==="fr"?fr:en;
   const option=(id,label)=>h("option",{key:id,value:id},label);
@@ -1234,10 +1249,10 @@
     const id=sceneKey(sceneId);
     if(!Number.isInteger(limit)||limit<1||limit>48)throw new RangeError("Expected 1–48 scenes");
     signal.throwIfAborted();
-    const data=await library(signal,()=>{},()=>{},false);
+    const data=await library(signal,()=>{},false);
     signal.throwIfAborted();
     const state=read(),p=state.profiles[state.index];
-    return sceneLists(data.rows,{...p,history:data.history&&p.history,unseen:data.history&&p.unseen},id,limit);
+    return sceneLists(data.rows,{...p,history:data.history&&p.history},id,limit);
   }
   globalThis.StashDiscovery=Object.freeze({version:1,getSceneRecommendations,claimScenePage});
   const notifyProfile=()=>window.dispatchEvent(new Event("stash-discovery:profile"));
@@ -1277,7 +1292,7 @@
       setData(null);fail(false);more(12);
       if(!p.sceneRelated||sceneClaims.has(id))return;
       const c=new AbortController();
-      const start=()=>library(c.signal,()=>{},()=>{},false).then(d=>{
+      const start=()=>library(c.signal,()=>{},false).then(d=>{
         if(!c.signal.aborted)setData(d);
       }).catch(()=>{if(!c.signal.aborted)fail(true)});
       let observer;
@@ -1294,7 +1309,7 @@
     },[p.sceneRelated,attempt,id]);
     const matches=useMemo(()=>{
       const seed=data?.rows.find(r=>r.id===id);
-      return seed?rank(data.rows,{...p,unseen:data.history&&p.unseen},seed):[];
+      return seed?rank(data.rows,p,seed):[];
     },[data,p,id]);
     if(!p.sceneRelated)return null;
     const button=(label,fn)=>h("button",{type:"button",className:"btn btn-secondary btn-sm",onClick:fn},label);
@@ -1325,7 +1340,7 @@
     useEffect(()=>{
       const c=new AbortController();
       load(null);show("");reset();fail(false);setBusy(true);
-      library(c.signal,show,load,tick<0).then(d=>{
+      library(c.signal,show,tick<0).then(d=>{
         if(!c.signal.aborted){load(d);choose(null);setBusy(false)}
       }).catch(()=>{if(!c.signal.aborted){fail(true);setBusy(false)}});
       return ()=>c.abort();
@@ -1343,7 +1358,7 @@
     const groupId=group&&params.get(group);
     const mixedPage=!home&&params.get("mixed")==="1";
     const mode=mixedPage?"mixed":p.mode||"mixed";
-    const profile=useMemo(()=>({...p,mode,history:!!data?.history&&p.history,unseen:!!data?.history&&p.unseen}),[p,mode,data?.history]);
+    const profile=useMemo(()=>({...p,mode,history:!!data?.history&&p.history}),[p,mode,data?.history]);
     const top=useMemo(()=>({...topWeights(rows||[],profile),combos:tagCombinations(rows||[],profile),indirect:indirectWeights(rows||[],profile),boost:oWeights(rows||[],profile),ratings:ratingWeights(rows||[],profile)}),[rows,profile]);
     const [lastHome]=useState(readLast);
     const list=useMemo(()=>{
@@ -1372,7 +1387,7 @@
       button(t("Refresh","Actualiser"),()=>reload(Math.abs(tick)+1),busy),
       button(t("Rebuild cache","Reconstruire le cache"),()=>reload(-Math.abs(tick)-1),busy),
       button(t("Clear cache","Vider le cache"),async()=>{
-        try{await snapshot("clear");try{sessionStorage.removeItem(lastKey)}catch{}load(null);fail(false);show(t("Cache cleared. Click Refresh.","Cache vidé. Clique sur Actualiser."))}
+        try{clearCombinationCache();await snapshot("clear");try{sessionStorage.removeItem(lastKey)}catch{}load(null);fail(false);show(t("Cache cleared. Click Refresh.","Cache vidé. Clique sur Actualiser."))}
         catch{fail(true)}
       },busy)];
     const header=line(h("h2",null,t("Discovery","Découverte")),languageField,...cacheActions);
@@ -1437,6 +1452,8 @@
       (busy||failed||!data||!data.storage)&&info,
       data&&h(HomeRows,{list,mixed,p:profile,top,mode,t,modeField,mixLabel,index}));
     if(!data)return h("main",{className:"sd-page"},header,info);
+    const strictToggle=h("label",null,h("input",{type:"checkbox",checked:p.strictUnplayed,
+      onChange:e=>edit({strictUnplayed:e.target.checked})})," ",t("Never started only","Jamais commencées uniquement"));
     const toggle=(k,label)=>h("label",null,h("input",{type:"checkbox",checked:data.history&&p[k],
       disabled:!data.history,onChange:e=>edit({[k]:e.target.checked})})," ",label);
     function changeTag(id,value){
@@ -1506,7 +1523,7 @@
           if(name)update({profiles:[...profiles,fresh(name)],index:profiles.length});
         }),button(t("Delete profile","Supprimer le profil"),()=>{
           if(window.confirm(t("Delete","Supprimer")+" "+p.name+" ?"))update({profiles:profiles.filter((_,i)=>i!==index),index:0});
-        },profiles.length===1),toggle("history",t("Learn from viewing","Apprendre de mes lectures")),
+        },profiles.length===1),strictToggle,toggle("history",t("Learn from viewing","Apprendre de mes lectures")),
         h("label",null,h("input",{type:"checkbox",checked:!!p.sceneRelated,onChange:e=>edit({sceneRelated:e.target.checked})}),
           " ",t("Show similar scenes on scene pages","Afficher les scènes similaires sur les fiches vidéo")))),
       panel(t("Profile weights","Pondération du profil"),
@@ -1559,7 +1576,7 @@
         field(t("Reference scene","Scène de référence"),seed?.id||"",id=>{select(id);reset()},
           [option("",t("Select a scene","Choisir une scène")),...matching.map(x=>option(x.id,"#"+x.id+" "+x.title))])):
         h(Fragment,null,modeField,input(t("Search results by title or ID","Filtrer par titre ou ID"),term,v=>{setTerm(v);reset()})),
-      toggle("unseen",t("Zero plays only","Sans lecture uniquement")),
+      strictToggle,
       button(t("Surprise me","Au hasard"),()=>choose(draw(results,pick?.row.id)),!results.length||tabId==="similar"&&!seed,true),
       pick&&button(t("Show all","Tout afficher"),reset)));
     return h("main",{className:"sd-page sd-discovery"},
@@ -1569,6 +1586,7 @@
       tabId!=="profile"&&(busy||failed||!data.storage)&&info,
       !saved&&h("p",{role:"alert"},t("Storage unavailable. Changes are temporary.","Stockage indisponible. Changements temporaires.")),
       !data.history&&h("p",null,t("Play counts unavailable","Compteurs de lecture indisponibles")),
+      !data.activity&&p.strictUnplayed&&h("p",null,t("Playback data incomplete. Strict mode hides unverified scenes.","Données de lecture incomplètes. Le mode strict masque les scènes non vérifiées.")),
       tabId==="profile"?preferences:tabId==="recap"?h(Recap,{rows,t,lang,available:data.os}):tabId==="taste"?settings:h(Fragment,null,
         group&&h(ReactRouterDOM.Link,{to:route},(data.catalog[group].get(groupId)?.name||groupId)+" · "+t("Clear filter","Retirer le filtre")),
         toolbar,
