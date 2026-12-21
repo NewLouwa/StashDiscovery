@@ -1,8 +1,16 @@
-# Stash Discovery 0.9.6
+# Stash Discovery 0.9.7
 
 [English](../README.md)
 
 Carrousels personnalisés, scènes similaires, tirage pondéré et bilan de visionnage pour Stash. Si le suivi d’activité est actif, le lecteur web natif compte une vue après cinq minutes ou à 80 % pour une vidéo plus courte. Le journal de sessions facultatif est commun à toute l’instance et désactivé par défaut.
+
+## Liens adaptatifs et combinaisons de tags
+
+Dans **Réglages → Préférences indirectes**, les liens entre acteurs et studios utilisent une fréquence ajustée. Le calcul passe progressivement de la fréquence linéaire à sa racine carrée selon le nombre de scènes de la source. Une seule scène garde la fréquence initiale. Les plafonds et la réduction des petits échantillons restent actifs. Les liens vers les tags conservent le calcul précédent.
+
+Les vues qualifiées, les notes des scènes et les O activés dans le profil servent à apprendre des paires et des trios. Il faut deux scènes positives distinctes pour une paire et trois pour un trio. Une note basse réduit les points. Les tags répandus ont moins de poids. Sur les scènes très renseignées, l’apprentissage des combinaisons retient au maximum vingt tags récurrents parmi les plus rares. Le classement individuel des tags utilise toujours tous les tags admissibles.
+
+Seule la meilleure combinaison complète apporte un bonus à une vidéo, plafonné à 0,3 point avant pondération de la catégorie par défaut. La similarité exige que la combinaison soit commune aux deux scènes. **Mes goûts** affiche les dix premières combinaisons et **Pourquoi cette scène ?** indique la correspondance. Pour retrouver le classement de la v0.9.6, désactive les liens adaptatifs et règle les combinaisons sur zéro.
 
 ## Préférences indirectes
 
@@ -61,7 +69,7 @@ Pour remplacer la grille sur une seule fiche, appelle `const release = window.St
 2. Sélectionne **Stash Discovery** et installe-le. Pour les mises à jour, recherche les nouvelles versions depuis la même source et sélectionne Discovery.
 3. Actualise le navigateur, ouvre **Discovery** dans la grille des catégories et sélectionne **Français** dans **Language**.
 
-**Installation manuelle de secours** — Extrais [discovery-0.9.6.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.6/discovery-0.9.6.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
+**Installation manuelle de secours** — Extrais [discovery-0.9.7.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.7/discovery-0.9.7.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
 
 L’enregistrement des sessions nécessite `python3` avec le module standard sqlite3 sur le serveur Stash. Les deux sont inclus dans l’image Docker officielle Stash v0.32.1 testée. L’enregistrement est désactivé par défaut.
 
@@ -147,4 +155,4 @@ Le passage à la v0.4 recharge les fiches une fois. L’accueil et Discovery syn
 
 Sur trois vidéos synthétiques, vérification du lecteur, des filtres du widget, de la recherche, du français, du maintien des rubriques natives et de la largeur mobile de 390 px. Test séparé de la page Discovery dans Edge avec Stash 0.32.1 et 100 000 fiches SQLite sans fichiers, via GraphQL réel. Premier chargement en 20,01 s. Deux réouvertures avec premières cartes en 1,09 et 0,90 s, synchronisations en 7,60 et 6,87 s. Après ajout, suppression, changement de titre, renommage de tag et lecture, deux fiches détaillées rechargées. Le test de lecture tournait également sur la machine. Ces mesures ne prédisent pas le délai sur un autre serveur.
 
-Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs tests/indirect.cjs`.
+Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs tests/indirect.cjs tests/combinations.cjs`.

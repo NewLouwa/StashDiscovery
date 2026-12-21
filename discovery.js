@@ -166,13 +166,116 @@
       for(const src of sources[from].values()){
         for(const [id,hits] of src.targets[to]){
           const rarity=to==="tags"?1-frequency.get(id)/count:1;
-          const value=rate*src.strength*hits/(src.n+3)*rarity;
+          const share=hits/src.n;
+          const blend=to==="tags"||p.adaptiveLinks===false?0:(src.n-1)/(src.n+9);
+          const adjusted=share+blend*(Math.sqrt(share)-share);
+          const value=rate*src.strength*adjusted*src.n/(src.n+3)*rarity;
           if(value>0)combined.set(id,Math.min(rate,(combined.get(id)||0)+value));
         }
       }
       for(const [id,n] of combined)out[to].set(id,(out[to].get(id)||0)+n);
     }
     return out;
+  }
+
+
+  // Learn from distinct scenes, never from other inferred preferences.
+  function tagCombinations(rows,p,now=Date.now()){
+    const cap=Math.max(0,Math.min(10,Number(p.comboWeight??3)||0))/10;
+    const emptyModel={best:()=>null,list:[]};
+    if(!cap||!weight(p,"tags"))return emptyModel;
+    const blocks=kinds.map(k=>new Set(prefs(p,k).skip));
+    const frequency=new Map(),evidence=[],seen=new Set();
+    let count=0;
+    for(const row of rows){
+      if(seen.has(row.id)||kinds.some((k,i)=>items(row,k).some(x=>blocks[i].has(x.id))))continue;
+      seen.add(row.id);count++;
+      const tags=items(row,"tags");
+      for(const x of tags)frequency.set(x.id,(frequency.get(x.id)||0)+1);
+      if(tags.length<2)continue;
+      const rating=ratingLevel(p)*ratingSignal(row);
+      const views=viewLevel(p)*Math.min(1,(row.signal??signalFor(row,now))/3);
+      const os=oLevel(p)*Math.log1p(Math.max(0,row.os||0));
+      const value=rating<0?rating:Math.min(1,rating+views+os);
+      if(value)evidence.push({tags,value});
+    }
+    if(evidence.length<2)return emptyModel;
+    // Dense local indices keep the pair and triple keys compact.
+    const ids=[...frequency.keys()].filter(id=>frequency.get(id)>=2)
+      .sort((a,b)=>frequency.get(a)-frequency.get(b)||String(a).localeCompare(String(b)));
+    const index=new Map(ids.map((id,i)=>[id,i+1])),base=ids.length+1;
+    const compact=base<=208063;
+    const pair=(a,b)=>a*base+b;
+    const triple=(ab,c)=>compact?ab*base+c:ab+":"+c;
+    function codes(tags){
+      const a=[];
+      for(const tag of tags){
+        const id=index.get(tag.id);
+        if(id&&!a.includes(id))a.push(id);
+      }
+      return a.sort((x,y)=>x-y);
+    }
+    const pairs=new Map(),triples=new Map();
+    function record(map,key,value){
+      const entry=map.get(key);
+      if(entry){entry.total+=value;if(value>0)entry.support++}
+      else map.set(key,{total:value,support:Number(value>0)});
+    }
+    for(const item of evidence){
+      const a=item.codes=codes(item.tags).slice(0,20);
+      for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++)
+        record(pairs,pair(a[i],a[j]),item.value);
+    }
+    for(const {codes:a,value} of evidence){
+      for(let i=0;i<a.length-2;i++)for(let j=i+1;j<a.length-1;j++){
+        const ab=pair(a[i],a[j]);
+        if(pairs.get(ab).support<3)continue;
+        for(let l=j+1;l<a.length;l++){
+          if(pairs.get(pair(a[j],a[l])).support>=3&&pairs.get(pair(a[i],a[l])).support>=3)
+            record(triples,triple(ab,a[l]),value);
+        }
+      }
+    }
+    const list=[];
+    function finish(map,size){
+      for(const [key,c] of map){
+        if(c.support<size||c.total<=0){map.delete(key);continue}
+        let ab=key,last;
+        if(size===3){
+          if(compact){ab=Math.floor(key/base);last=key%base}
+          else [ab,last]=key.split(":").map(Number);
+        }
+        c.ids=[ids[Math.floor(ab/base)-1],ids[ab%base-1]];
+        if(size===3)c.ids.push(ids[last-1]);
+        const rarity=1-c.ids.reduce((s,id)=>s+frequency.get(id),0)/(count*size);
+        c.score=cap*rarity*c.total/(c.total+(size===3?2:3));
+        if(c.score>0)list.push(c);
+        else map.delete(key);
+      }
+    }
+    finish(pairs,2);finish(triples,3);
+    list.sort((a,b)=>b.score-a.score||b.support-a.support);
+    const memo=new WeakMap();
+    function best(tags,shared){
+      if(tags.length<2||!list.length)return null;
+      if(!shared&&memo.has(tags))return memo.get(tags);
+      const a=codes(shared?tags.filter(t=>shared.has(t.id)):tags);
+      let match=null;
+      for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++){
+        const ab=pair(a[i],a[j]),two=pairs.get(ab);
+        if(two&&(!match||two.score>match.score))match=two;
+        if(!triples.size)continue;
+        for(let l=j+1;l<a.length;l++){
+          const three=triples.get(triple(ab,a[l]));
+          if(three&&(!match||three.score>match.score))match=three;
+        }
+      }
+      if(!shared)memo.set(tags,match);
+      return match;
+    }
+
+
+    return {best,list};
   }
 
 
@@ -259,6 +362,7 @@
     if(!seed&&!top)top=topWeights(rows,profile,now);
     const boost=top?.boost||oWeights(rows,profile);
     const ratings=top?.ratings||ratingWeights(rows,profile);
+    const combos=top?.combos||tagCombinations(rows,profile,now);
     const indirect=top?.indirect||indirectWeights(rows,profile);
     const favoriteLevel=nativeLevel(profile,"favoriteWeight");
     const feature=(k,x)=>Math.max(.15,1+(boost[k].get(x.id)||0)+(ratings[k].get(x.id)||0)
@@ -307,10 +411,11 @@
           }
         }
         if(seed && source.size){
-          total+=w*matches/(sourceWeight+size-matches);
+          const shared=k==="tags"&&w?combos.best(values,source)?.score||0:0;
+          total+=w*(matches+shared)/(sourceWeight+size-matches+shared);
           denom+=w;
         } else if(!seed) total+=w*(4*matches+Math.min(viewLevel(profile),points)+bonus+plus+minus+
-          favorite+entitySum/Math.max(1,entityCount)+linkBonus);
+          favorite+entitySum/Math.max(1,entityCount)+linkBonus+(k==="tags"&&w?combos.best(values)?.score||0:0));
       }
       if(seed && !total) continue;
       const direct=ratingSignal(row)*ratingLevel(profile);
@@ -441,7 +546,7 @@
     if(!Number.isInteger(limit)||limit<1||limit>48)throw new RangeError("Expected 1–48 scenes");
     const seed=rows.find(r=>String(r.id)===id);
     if(!seed)throw new RangeError("Scene unavailable");
-    const top={...topWeights(rows,p),indirect:indirectWeights(rows,p),ratings:ratingWeights(rows,p),boost:oWeights(rows,p)};
+    const top={...topWeights(rows,p),combos:tagCombinations(rows,p),indirect:indirectWeights(rows,p),ratings:ratingWeights(rows,p),boost:oWeights(rows,p)};
     const near=rank(rows,p,seed,top);
     const personal=mixedList(rows,p,top).filter(x=>x.score>0&&x.row.id!==seed.id);
     // Keep similarity order. Reserve space if a small library has overlapping lists.
@@ -471,7 +576,7 @@
   }
   const api = globalThis.PluginApi;
   if (!api) {
-    if (typeof module !== "undefined") module.exports={indirectWeights,nativePoints,sceneLists,qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
+    if (typeof module !== "undefined") module.exports={tagCombinations,indirectWeights,nativePoints,sceneLists,qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
     return;
   }
   function attachTracker(event){
@@ -1239,7 +1344,7 @@
     const mixedPage=!home&&params.get("mixed")==="1";
     const mode=mixedPage?"mixed":p.mode||"mixed";
     const profile=useMemo(()=>({...p,mode,history:!!data?.history&&p.history,unseen:!!data?.history&&p.unseen}),[p,mode,data?.history]);
-    const top=useMemo(()=>({...topWeights(rows||[],profile),indirect:indirectWeights(rows||[],profile),boost:oWeights(rows||[],profile),ratings:ratingWeights(rows||[],profile)}),[rows,profile]);
+    const top=useMemo(()=>({...topWeights(rows||[],profile),combos:tagCombinations(rows||[],profile),indirect:indirectWeights(rows||[],profile),boost:oWeights(rows||[],profile),ratings:ratingWeights(rows||[],profile)}),[rows,profile]);
     const [lastHome]=useState(readLast);
     const list=useMemo(()=>{
       const ranked=rank(rows||[],profile,seed,top);
@@ -1291,6 +1396,7 @@
     const feedback=useMemo(()=>kinds.map(k=>[k,[...(data?.catalog[k].values()||[])]
       .filter(x=>x.favorite||Number.isFinite(x.rating100))
       .map(x=>({x,n:nativePoints(x,k,p)})).sort((a,b)=>b.n-a.n||a.x.name.localeCompare(b.x.name))]),[data,p]);
+    const comboLabel=c=>c.ids.map(id=>data?.catalog.tags.get(id)?.name||String(id)).join(" + ");
     const settings=h("section",{className:"sd-panel sd-settings"},
       h("h4",null,t("Scene ratings","Notes des scènes")),
       h("p",{className:"so-rated"},rated.length+t(" rated scenes · "," scènes notées · ")+rated.filter(r=>kinds.some(k=>r[k].length)).length+
@@ -1303,6 +1409,10 @@
         h("summary",null,names[k]+" · "+entries.length),
         h("div",{style:{maxHeight:"18rem",overflow:"auto"}},...entries.map(({x,n})=>
           h("div",{key:x.id},x.name+(x.favorite?" ♥":"")+(Number.isFinite(x.rating100)?" · "+x.rating100/20+" ★":"")+" · "+(n>0?"+":"")+n.toFixed(3)+" pt"))))),
+      h("h4",null,t("Tag combinations","Combinaisons de tags")),
+      h("p",null,top.combos.list.length+t(" learned combinations · top 10"," combinaisons apprises · top 10")),
+      h("ol",{"data-combos":true},top.combos.list.slice(0,10).map(c=>h("li",{key:JSON.stringify(c.ids)},
+        comboLabel(c)+" · "+c.support+t(" scenes"," scènes")+" · +"+c.score.toFixed(4)+" pt"))),
       h("h4",null,t("Indirect preferences","Préférences indirectes")),
       ...kinds.map(k=>tabId==="taste"&&h("details",{key:"via-"+k,"data-indirect":k},
         h("summary",null,names[k]+" · "+top.indirect[k].size),
@@ -1362,10 +1472,12 @@
           reason(names[k]+t(" · Low ratings"," · Notes faibles"),values.filter(x=>top.ratings[k].get(x.id)<0&&(!seed||hits.includes(x)))),
           reason(names[k]+" · O",values.filter(x=>top.boost[k].has(x.id)&&(!seed||hits.includes(x)))));
       });
+      const combo=top.combos.best(items(row,"tags"),seed?new Set(items(seed,"tags").map(x=>x.id)):null);
       return h("article",{className:"sd-result",key:row.id},native,
         h("details",{className:"sd-text"},h("summary",null,t("Why this scene?","Pourquoi cette scène ?")),
           seed&&h("b",null,Math.round(score)+"% "+t("similarity","de similarité")),
           ratingLevel(p)>0&&Number.isFinite(row.rating100)&&h("div",null,t("Scene rating","Note de la scène")+" · "+row.rating100+"/100"),
+          combo&&h("div",null,t("Tag combination","Combinaison de tags")+" · "+comboLabel(combo)+" · +"+combo.score.toFixed(4)),
           reasons,!score&&t("Explore · no match","Exploration · aucune correspondance"),
           data.history&&h("small",null,t("Estimated plays","Lectures estimées")+" ("+
             (threshold(row.duration)<300?"≥ 80 %":"≥ 5 min")+") · "+row.play_count,
@@ -1411,7 +1523,7 @@
             Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
           field(t("O weight","Poids des O"),p.oWeight||0,v=>edit({oWeight:+v}),
             Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé")))),
-          button(t("Reset weights","Poids par défaut"),()=>edit({...nativeDefaults,...linkDefaults,weights:defaults,viewWeight:5,oWeight:0,ratingWeight:8}))),
+          button(t("Reset weights","Poids par défaut"),()=>edit({...nativeDefaults,...linkDefaults,adaptiveLinks:true,comboWeight:3,weights:defaults,viewWeight:5,oWeight:0,ratingWeight:8}))),
         h("p",null,t("3 ★ = 70%, 4 ★ = 85%, 5 ★ = 100% of the rating bonus. Unrated and 2.5 ★ are neutral. Lower ratings reduce scores. Each additional O has less impact.",
           "3 ★ = 70 %, 4 ★ = 85 %, 5 ★ = 100 % du bonus de note. Sans note ou à 2,5 ★, effet neutre. En dessous, le score baisse. Chaque O supplémentaire pèse un peu moins.")),
         h("p",null,t("Stash hearts and ratings refresh on sync. Mixed also uses explicit studio feedback. Multiple rated performers share one score.",
@@ -1422,6 +1534,12 @@
           "Les O proviennent de toute l’instance Stash. Ce poids indépendant renforce les recommandations et les critères communs aux scènes similaires. Il ne valide aucune vue.")),
         data.os===false&&h("p",null,t("O history unavailable.","Historique des O indisponible."))),
       panel(t("Indirect preferences","Préférences indirectes"),
+        line(h("label",null,h("input",{type:"checkbox",checked:p.adaptiveLinks!==false,onChange:e=>edit({adaptiveLinks:e.target.checked})}),
+          " ",t("Adaptive performer and studio links","Liens adaptatifs entre acteurs et studios")),
+          field(t("Tag combination weight","Poids des combinaisons de tags"),p.comboWeight??3,v=>edit({comboWeight:+v}),
+            Array.from({length:11},(_,i)=>option(i,i||t("Off","Désactivé"))))),
+        h("p",null,t("Only the strongest full pair or triple counts. Turn off adaptive links and combinations for 0.9.6 scoring.",
+          "Seule la meilleure paire ou le meilleur trio complet compte. Désactive les liens adaptatifs et les combinaisons pour retrouver le calcul de la 0.9.6.")),
         h("p",null,t("Positive ratings and favorites can boost related entries. Percentages are caps. Set a link to zero to disable it.",
           "Les notes positives et les favoris renforcent les éléments associés. Les pourcentages sont des plafonds. Zéro désactive le lien.")),
         line(...links.map(([key,from,to,n])=>h("div",{key},field(names[from]+" → "+names[to],p[key]??n,v=>edit({[key]:+v}),
