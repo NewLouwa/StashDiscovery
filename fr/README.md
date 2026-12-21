@@ -35,7 +35,19 @@ L’enregistrement des sessions nécessite `python3` avec le module standard sql
 
 Utilise les flèches latérales pour faire défiler les cartes. Choisis un autre nom au-dessus d’une rangée pour changer sa sélection.
 
+## Scènes similaires sous le lecteur
+
+Dans **Réglages**, coche **Afficher les scènes similaires sur les fiches vidéo** pour le profil actif, puis ouvre une scène et descends sous le lecteur.
+
+![Grille de douze scènes similaires sur une fiche vidéo Stash, avec les miniatures masquées et le bouton Afficher plus](../docs/similar-fr.png)
+
+*Douze suggestions parmi 32 scènes fictives dans un Stash Docker isolé. La scène ouverte est exclue. Les bandes diagonales masquent les miniatures pour la démonstration. Clique sur **Afficher plus** pour charger la suite.*
+
 ## Ce qui change tes résultats
+
+![Réglages de Discovery avec le profil actif, les poids des signaux et les préférences indirectes](../docs/settings-fr.png)
+
+*Dans ce profil de démonstration, les scènes similaires sont activées et le filtre **Jamais commencées uniquement** reste coché.*
 
 | Objectif | Réglage |
 | --- | --- |

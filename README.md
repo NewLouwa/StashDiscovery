@@ -35,7 +35,19 @@ Session recording requires `python3` with the standard sqlite3 module on the Sta
 
 Use the side arrows to browse the cards. Pick another name above a row to change its selection.
 
+## Similar scenes below the player
+
+In **Settings**, enable **Show similar scenes on scene pages** for the active profile. Open a scene and scroll below the player.
+
+![Twelve similar scenes on a Stash scene page with masked thumbnails and a Show more button](docs/similar-en.png)
+
+*Twelve suggestions from 32 fictional scenes in an isolated Stash Docker instance. The current scene is excluded. Diagonal stripes mask the thumbnails for this demo. Choose **Show more** to load the next batch.*
+
 ## Tune your results
+
+![Discovery Settings showing the active profile, signal weights and indirect preferences](docs/settings-en.png)
+
+*This demo profile has similar scenes enabled and **Never started only** checked.*
 
 | Goal | What to change |
 | --- | --- |
