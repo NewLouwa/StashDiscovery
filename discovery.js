@@ -1468,7 +1468,7 @@
     }
     if(seed&&!matching.includes(seed)) matching.unshift(seed);
     const visibleTags=options.filter(x=>x.name.toLowerCase().includes(filter.toLowerCase()));
-    function card({row,score},native){
+    function explanation(row,score){
       const reasons=kinds.map(k=>{
         const nativeOnly=!seed&&mode==="mixed"&&k==="studios";
         if(!weight(p,k)||(!seed&&!used(mode,k)&&!nativeOnly))return null;
@@ -1490,8 +1490,7 @@
           reason(names[k]+" · O",values.filter(x=>top.boost[k].has(x.id)&&(!seed||hits.includes(x)))));
       });
       const combo=top.combos.best(items(row,"tags"),seed?new Set(items(seed,"tags").map(x=>x.id)):null);
-      return h("article",{className:"sd-result",key:row.id},native,
-        h("details",{className:"sd-text"},h("summary",null,t("Why this scene?","Pourquoi cette scène ?")),
+      return h("details",{className:"sd-text"},h("summary",null,t("Why this scene?","Pourquoi cette scène ?")),
           seed&&h("b",null,Math.round(score)+"% "+t("similarity","de similarité")),
           ratingLevel(p)>0&&Number.isFinite(row.rating100)&&h("div",null,t("Scene rating","Note de la scène")+" · "+row.rating100+"/100"),
           combo&&h("div",null,t("Tag combination","Combinaison de tags")+" · "+comboLabel(combo)+" · +"+combo.score.toFixed(4)),
@@ -1499,7 +1498,11 @@
           data.history&&h("small",null,t("Estimated plays","Lectures estimées")+" ("+
             (threshold(row.duration)<300?"≥ 80 %":"≥ 5 min")+") · "+row.play_count,
             coverage(row)!==null&&(" · ≈ "+Math.round(100*coverage(row))+" % "+t("per play","par lecture")),
-            row.dates?.length>0&&(" · "+new Date(row.dates[0]).toLocaleDateString(lang)))),
+            row.dates?.length>0&&(" · "+new Date(row.dates[0]).toLocaleDateString(lang))));
+    }
+    function card({row,score},native){
+      return h("article",{className:"sd-result",key:row.id},native,
+        p.showReasons!==false&&explanation(row,score),
         button(t("More like this","Scènes similaires"),()=>{setTab("similar");select(row.id);search("");reset();window.scrollTo(0,0)}));
     }
     const needle=term.trim().toLowerCase();
@@ -1524,6 +1527,8 @@
         }),button(t("Delete profile","Supprimer le profil"),()=>{
           if(window.confirm(t("Delete","Supprimer")+" "+p.name+" ?"))update({profiles:profiles.filter((_,i)=>i!==index),index:0});
         },profiles.length===1),strictToggle,toggle("history",t("Learn from viewing","Apprendre de mes lectures")),
+        h("label",null,h("input",{type:"checkbox",checked:p.showReasons!==false,onChange:e=>edit({showReasons:e.target.checked})}),
+          " ",t("Show “Why this scene?”","Afficher « Pourquoi cette scène ? »")),
         h("label",null,h("input",{type:"checkbox",checked:!!p.sceneRelated,onChange:e=>edit({sceneRelated:e.target.checked})}),
           " ",t("Show similar scenes on scene pages","Afficher les scènes similaires sur les fiches vidéo")))),
       panel(t("Profile weights","Pondération du profil"),

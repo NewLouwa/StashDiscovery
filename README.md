@@ -1,6 +1,6 @@
 # Stash Discovery
 
-[Français](fr/README.md) · [Release 0.9.8](https://github.com/NewLouwa/StashDiscovery/releases/tag/v0.9.8) · [Advanced guide and API](REFERENCE.md)
+[Français](fr/README.md) · [Release 0.9.9](https://github.com/NewLouwa/StashDiscovery/releases/tag/v0.9.9) · [Advanced guide and API](REFERENCE.md)
 
 **Find a scene you’ve never started.** Discovery adds four carousels to Stash Home. The first blends your favorite tags and performers. The other three let you explore a genre, performer or studio. Each scene appears only once across the four rows.
 
@@ -17,7 +17,7 @@
 2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
 3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
 
-**Manual fallback** — Extract [discovery-0.9.8.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.8/discovery-0.9.8.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+**Manual fallback** — Extract [discovery-0.9.9.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.9/discovery-0.9.9.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
 
 Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
 
@@ -26,6 +26,12 @@ Session recording requires `python3` with the standard sqlite3 module on the Sta
 1. In **Settings → Preferences and exclusions**, choose **Tags**. Find a tag on several scenes, such as “Ocean”, and select **Prefer**.
 2. Open **Recommendations** and expand **Why this scene?** under a matching card. Look for the tags and favorites that contributed to its score.
 3. Choose **More like this** under that card to explore related scenes. Return to Settings and choose **Neutral** to undo your preference.
+
+![Recommendations with Why this scene expanded below the first card and all thumbnails masked](docs/recommendations-en.png)
+
+*Example using twelve fictional scenes in an isolated Stash Docker instance. The expanded panel shows how the Ocean tag contributes to the recommendation.*
+
+To hide explanations, uncheck **Show “Why this scene?”** under **Settings → Active profile**. This option starts enabled. Each profile can change it independently without affecting ranking or the **More like this** button.
 
 ## Four carousels on Home
 
@@ -82,4 +88,4 @@ Preferences are local to the browser. Stash history is shared. The optional jour
 - **Missing rating or play** — Click **Refresh**. After a database restore, rebuild the cache in **Settings**.
 - **Incomplete recap** — Stash provides totals and dates. The journal cannot reconstruct sessions from before recording began.
 
-Native installation verified on isolated Stash 0.32.1. See the [advanced guide](REFERENCE.md) for scoring, storage and the theme API. The repository has no license file at version 0.9.8.
+The 0.9.9 ZIP was tested in an isolated Stash 0.32.1 Docker container. See the [advanced guide](REFERENCE.md) for scoring, storage and the theme API. The repository has no license file at version 0.9.9.

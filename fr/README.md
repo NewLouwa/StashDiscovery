@@ -1,6 +1,6 @@
 # Stash Discovery
 
-[English](../README.md) · [Version 0.9.8](https://github.com/NewLouwa/StashDiscovery/releases/tag/v0.9.8) · [Guide avancé et API](REFERENCE.md)
+[English](../README.md) · [Version 0.9.9](https://github.com/NewLouwa/StashDiscovery/releases/tag/v0.9.9) · [Guide avancé et API](REFERENCE.md)
 
 **Trouve une scène que tu n’as encore jamais lancée.** Discovery propose quatre carrousels sur l’accueil de Stash. Le premier combine tes tags et acteurs préférés. Les trois suivants explorent un genre, un acteur ou un studio. Chaque scène apparaît une seule fois parmi les quatre rangées.
 
@@ -17,7 +17,7 @@
 2. Sélectionne **Stash Discovery** et installe-le. Pour les mises à jour, recherche les nouvelles versions depuis la même source et sélectionne Discovery.
 3. Actualise le navigateur, ouvre **Discovery** dans la grille des catégories et sélectionne **Français** dans **Language**.
 
-**Installation manuelle de secours** — Extrais [discovery-0.9.8.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.8/discovery-0.9.8.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
+**Installation manuelle de secours** — Extrais [discovery-0.9.9.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.9/discovery-0.9.9.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
 
 L’enregistrement des sessions nécessite `python3` avec le module standard sqlite3 sur le serveur Stash. Les deux sont inclus dans l’image Docker officielle Stash v0.32.1 testée. L’enregistrement est désactivé par défaut.
 
@@ -26,6 +26,12 @@ L’enregistrement des sessions nécessite `python3` avec le module standard sql
 1. Dans **Réglages → Préférences et exclusions**, choisis **Tags**. Cherche un tag présent sur plusieurs scènes, par exemple « Ocean », puis sélectionne **Favoriser**.
 2. Ouvre **Recommandations** et déplie **Pourquoi cette scène ?** sous une carte correspondante. Vérifie quels tags et favoris ont compté.
 3. Clique sur **Scènes similaires** sous cette carte pour explorer les correspondances. Reviens dans les réglages et choisis **Neutre** pour annuler ta préférence.
+
+![Page Recommandations avec Pourquoi cette scène déplié sous la première carte et les miniatures masquées](../docs/recommendations-fr.png)
+
+*Exemple sur douze scènes fictives dans un Stash Docker isolé. Le détail montre pourquoi le tag Ocean contribue à la recommandation.*
+
+Pour masquer ces explications, décoche **Afficher « Pourquoi cette scène ? »** dans **Réglages → Profil actif**. Cette option est activée par défaut. Tu peux la modifier pour chaque profil sans changer le classement ni retirer le bouton **Scènes similaires**.
 
 ## Les quatre carrousels de l’accueil
 
@@ -82,4 +88,4 @@ Les préférences sont locales au navigateur. L’historique Stash est partagé.
 - **Note ou lecture absente** — Clique sur **Actualiser**. Après une restauration de base, reconstruis le cache dans **Réglages**.
 - **Bilan incomplet** — Stash fournit des cumuls et des dates. Le journal ne reconstitue pas les sessions antérieures à son activation.
 
-Installation native vérifiée sur Stash 0.32.1 isolé. Consulte le [guide avancé](REFERENCE.md) pour les pondérations, le stockage et l’API des thèmes. Aucun fichier de licence ne figure dans le dépôt à la version 0.9.8.
+Le ZIP 0.9.9 a été testé dans un conteneur Docker Stash 0.32.1 isolé. Consulte le [guide avancé](REFERENCE.md) pour les pondérations, le stockage et l’API des thèmes. Aucun fichier de licence ne figure dans le dépôt à la version 0.9.9.
