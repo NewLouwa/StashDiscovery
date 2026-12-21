@@ -31,7 +31,8 @@ test("skips, gender exclusions and category switches remain authoritative",()=>{
  const r=row(1,{performers:[{...heart,gender:"MALE"}],studios:[high]});
  assert.equal(score(r,{...p,studios:{likes:[],skip:["b"]}}),undefined);
  assert.equal(score(r,{...p,weights:{studios:0},ignoreGenders:["MALE"]}),0);
- assert.equal(score(r,{...p,unseen:true}),1.7);
+ assert.equal(score(r,{...p,unseen:true,performerStudios:0,studioPerformers:0}),1.7);
+ assert.ok(Math.abs(score(r,{...p,unseen:true})-1.7725)<1e-10);
  assert.equal(score({...r,play_count:1},{...p,unseen:true}),undefined);
 });
 test("native feedback changes weighted similarity without inventing matches",()=>{

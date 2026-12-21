@@ -27,7 +27,7 @@ test("actor and studio history, explicit likes and isolation",()=>{
  const other={...profile,weights:{performers:1,studios:9}};
  assert.deepEqual(ids(rank(sample,other)),["studio","actor"]);
  for(const [k,id] of [["performers","actor"],["studios","studio"]]){
-   const result=rank(sample,{...profile,history:false,[k]:{likes:[1],skip:[]}});
+   const result=rank(sample,{...profile,history:false,performerStudios:0,studioPerformers:0,[k]:{likes:[1],skip:[]}});
    assert.equal(result[0].row.id,id);
    assert.equal(result[1].score,0);
  }

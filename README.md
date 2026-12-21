@@ -1,8 +1,14 @@
-# Stash Discovery 0.9.5
+# Stash Discovery 0.9.6
 
 [Français](fr/README.md)
 
 Personalized Home carousels, similar scenes, weighted picks and a viewing recap for Stash. The native web player counts a play at five minutes, or 80% for shorter videos, when activity tracking is enabled. The optional session journal is shared across the instance and starts disabled.
+
+## Indirect preferences
+
+Adjust four caps per profile in **Settings → Indirect preferences**. Performers influence tags at 25% and studios at 15%. Studios influence performers at 20% and tags at 20%. Set all four to zero to restore the previous scoring. **My tastes** displays the extra points. Home shelves, recommendations, weighted similarity and compatible themes use this signal.
+
+Only the strongest explicit positive preference per performer or studio starts a link (local preference, weighted Stash heart or weighted individual rating). Bonuses never propagate again. Multiply that signal by the rate and the fraction of eligible source scenes associated with the target. Three extra scenes in the denominator reduce the influence of small samples. Eligible performers split credit for a studio scene. Tag bonuses are multiplied by the fraction of eligible library scenes without the tag. Aggregate contributions are capped per link and target. A recommendation receives only the strongest bonus per category. Exclusions remain in force.
 
 ## Stash favorites and ratings
 
@@ -55,7 +61,7 @@ To replace the grid on one page, call `const release = window.StashDiscovery.cla
 2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
 3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
 
-**Manual fallback** — Extract [discovery-0.9.5.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.5/discovery-0.9.5.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+**Manual fallback** — Extract [discovery-0.9.6.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.6/discovery-0.9.6.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
 
 Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
 
@@ -141,4 +147,4 @@ Version 0.4 rebuilds old snapshots once. Home and Discovery sync cumulative play
 
 Three synthetic videos for playback, home filters, search, French, native sections and 390 px layout. Separately tested the Discovery page in Edge with Stash 0.32.1 and 100,000 metadata-only SQLite scenes over real GraphQL. Cold load 20.01 s. Two warm opens showed cards in 1.09 and 0.90 s and completed syncing in 7.60 and 6.87 s. Adding, removing, editing a title, renaming a tag and recording a play required two detail records. Playback tests ran on the same machine concurrently. Other servers may differ.
 
-Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs` from the plugin directory with Node 20+.
+Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs tests/native.cjs tests/indirect.cjs` from the plugin directory with Node 20+.
