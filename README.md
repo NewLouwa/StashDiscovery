@@ -27,6 +27,14 @@ Session recording requires `python3` with the standard sqlite3 module on the Sta
 2. Open **Recommendations** and expand **Why this scene?** under a matching card. Look for the tags and favorites that contributed to its score.
 3. Choose **More like this** under that card to explore related scenes. Return to Settings and choose **Neutral** to undo your preference.
 
+## Four carousels on Home
+
+![Four Discovery carousels with masked thumbnails, from mixed picks to the Ocean, Alex Lane and Atlas selections](docs/home-en.png)
+
+*With 72 fictional scenes in an isolated Stash Docker instance, the first carousel blends tags and performers. The next three show the Ocean tag, performer Alex Lane and studio Atlas. Diagonal stripes mask the thumbnails for this demo.*
+
+Use the side arrows to browse the cards. Pick another name above a row to change its selection.
+
 ## Tune your results
 
 | Goal | What to change |
@@ -39,6 +47,12 @@ Session recording requires `python3` with the standard sqlite3 module on the Sta
 **A scene can disappear before it counts as a play.** By default, even for existing profiles, a positive resume position, elapsed time or play count, a last play date or any play history excludes a scene. Strict mode never fills a short row with started scenes.
 
 With Stash activity tracking enabled, Discovery changes the native web player’s automatic play threshold to five minutes or 80% for shorter videos. A two-minute clip qualifies after 96 seconds. External players may count differently.
+
+## My tastes
+
+![My tastes showing ratings, indirect preferences and viewing scores for tags, performers and studios](docs/tastes-en.png)
+
+*The same fictional library has 24 rated scenes. Forest, Sam River and Atlas lead the three viewing score columns at the bottom. Expand favorites and ratings near the top to see their separate contributions.*
 
 ## Wrapped
 

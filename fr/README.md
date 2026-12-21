@@ -27,6 +27,14 @@ L’enregistrement des sessions nécessite `python3` avec le module standard sql
 2. Ouvre **Recommandations** et déplie **Pourquoi cette scène ?** sous une carte correspondante. Vérifie quels tags et favoris ont compté.
 3. Clique sur **Scènes similaires** sous cette carte pour explorer les correspondances. Reviens dans les réglages et choisis **Neutre** pour annuler ta préférence.
 
+## Les quatre carrousels de l’accueil
+
+![Les quatre carrousels de Discovery avec les miniatures masquées, du mode mixte aux sélections Ocean, Alex Lane et Atlas](../docs/home-fr.png)
+
+*Sur 72 scènes fictives dans un Stash Docker isolé, le premier carrousel combine tags et acteurs. Les trois suivants montrent le tag Ocean, l’acteur Alex Lane et le studio Atlas. Les bandes diagonales masquent les miniatures pour cette démonstration.*
+
+Utilise les flèches latérales pour faire défiler les cartes. Choisis un autre nom au-dessus d’une rangée pour changer sa sélection.
+
 ## Ce qui change tes résultats
 
 | Objectif | Réglage |
@@ -39,6 +47,12 @@ L’enregistrement des sessions nécessite `python3` avec le module standard sql
 **Une scène commencée peut disparaître avant de compter comme vue.** Par défaut, même sur un ancien profil, une position de reprise, une durée ou un compteur positif, une date de lecture ou un historique suffisent à l’écarter. Discovery ne complète jamais une rangée avec des scènes commencées en mode strict.
 
 Avec le suivi d’activité de Stash activé, Discovery modifie le seuil de vue automatique du lecteur web natif. Il faut cinq minutes de lecture ou 80 % pour les vidéos plus courtes. Pour une vidéo de deux minutes, il faut donc 96 secondes. Les lecteurs externes peuvent compter autrement.
+
+## Mes goûts
+
+![Mes goûts avec les notes, les préférences indirectes et les scores de visionnage par tag, acteur et studio](../docs/tastes-fr.png)
+
+*La même bibliothèque fictive contient 24 scènes notées. Dans les trois colonnes du bas, Forest, Sam River et Atlas arrivent en tête pour les lectures. Déplie les favoris et les notes en haut de la page pour voir leurs contributions séparées.*
 
 ## Wrapped
 
