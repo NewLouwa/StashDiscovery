@@ -1,4 +1,4 @@
-# Stash Discovery 0.9.3
+# Stash Discovery 0.9.4
 
 [Français](fr/README.md)
 
@@ -32,6 +32,14 @@ Time and all three top tens follow the selected period. Stash history uses cumul
 
 Historical dates are estimates using up to three recent dates per scene capped by qualifying play count. Journal dates use qualifying sessions. Comparisons without data on both sides are omitted.
 
+## Theme API
+
+Check `window.StashDiscovery?.version === 1` in the browser. Listen for `stash-discovery:ready` if the theme starts first and for `stash-discovery:profile` to refresh on profile changes. The optional native grid is independent.
+
+`await window.StashDiscovery.getSceneRecommendations(sceneId, {limit: 12, signal})` returns `{sceneId, similar, forYou}`. Both arrays contain only ordered `{id, score}` entries with string IDs. The limit accepts 1–48 per section. The AbortSignal is optional. Unavailable scenes or failed synchronization reject the request. Similarity and mixed scores have different scales. Lists exclude the current scene and never overlap. Personalized results require a positive score.
+
+To replace the grid on one page, call `const release = window.StashDiscovery.claimScenePage(sceneId)` on mount. Abort the request and call `release()` on unmount or failure. A second theme cannot claim the same page.
+
 ## Install or update
 
 1. In **Settings → Plugins → Available Plugins**, add the **NewLouwa** source once. Keep the existing local path if the source is already configured.
@@ -41,7 +49,7 @@ Historical dates are estimates using up to three recent dates per scene capped b
 2. Select **Stash Discovery** and install. For updates, check for updates from the same source and select Discovery.
 3. Refresh the browser and open **Discovery** in the category grid. Choose **Français** under **Language** if desired.
 
-**Manual fallback** — Extract [discovery-0.9.3.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.3/discovery-0.9.3.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
+**Manual fallback** — Extract [discovery-0.9.4.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.4/discovery-0.9.4.zip) directly into `config/plugins/discovery/`, reload plugins and refresh the browser. To switch from a manual installation to the package manager, back up and move the manual folder outside the plugin directory first. Keep the journal in place. Use the same plugin ID and avoid duplicate copies.
 
 Session recording requires `python3` with the standard sqlite3 module on the Stash server. Both were included in the tested official Stash v0.32.1 Docker image. Recording is off by default.
 
@@ -127,4 +135,4 @@ Version 0.4 rebuilds old snapshots once. Home and Discovery sync cumulative play
 
 Three synthetic videos for playback, home filters, search, French, native sections and 390 px layout. Separately tested the Discovery page in Edge with Stash 0.32.1 and 100,000 metadata-only SQLite scenes over real GraphQL. Cold load 20.01 s. Two warm opens showed cards in 1.09 and 0.90 s and completed syncing in 7.60 and 6.87 s. Adding, removing, editing a title, renaming a tag and recording a play required two detail records. Playback tests ran on the same machine concurrently. Other servers may differ.
 
-Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs` from the plugin directory with Node 20+.
+Run `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs` from the plugin directory with Node 20+.

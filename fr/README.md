@@ -1,4 +1,4 @@
-# Stash Discovery 0.9.3
+# Stash Discovery 0.9.4
 
 [English](../README.md)
 
@@ -32,6 +32,14 @@ Le temps et les trois tops 10 suivent la période sélectionnée. L’historique
 
 Les dates historiques sont estimées à partir des trois dernières dates par scène, dans la limite du nombre de lectures qualifiées. Le journal utilise les jours des sessions qualifiées. Sans données dans les deux moitiés, la comparaison correspondante est omise.
 
+## Interface pour les thèmes
+
+Dans le navigateur, vérifie `window.StashDiscovery?.version === 1`. Écoute `stash-discovery:ready` si le thème démarre en premier et `stash-discovery:profile` pour recalculer après un changement de profil. La grille native reste facultative et indépendante.
+
+`await window.StashDiscovery.getSceneRecommendations(sceneId, {limit: 12, signal})` renvoie `{sceneId, similar, forYou}`. Les deux tableaux contiennent uniquement des objets `{id, score}` dans l’ordre de présentation. Les identifiants sont des chaînes. La limite vaut de 1 à 48 par section. Le signal AbortSignal est facultatif. Une scène inaccessible ou une synchronisation impossible entraîne un rejet. Les scores de similarité et du mode mixte ont des échelles différentes. Les listes excluent la scène ouverte et ne se recoupent pas. Les résultats personnalisés sans score positif sont omis.
+
+Pour remplacer la grille sur une seule fiche, appelle `const release = window.StashDiscovery.claimScenePage(sceneId)` au montage. Annule la requête et appelle `release()` au démontage ou en cas d’échec. Un second thème ne peut pas réserver la même fiche.
+
 ## Installation et mise à jour
 
 1. Dans **Paramètres → Plugins → Plugins disponibles**, ajoute une seule fois la source **NewLouwa**. Si la source existe déjà, conserve son chemin local.
@@ -41,7 +49,7 @@ Les dates historiques sont estimées à partir des trois dernières dates par sc
 2. Sélectionne **Stash Discovery** et installe-le. Pour les mises à jour, recherche les nouvelles versions depuis la même source et sélectionne Discovery.
 3. Actualise le navigateur, ouvre **Discovery** dans la grille des catégories et sélectionne **Français** dans **Language**.
 
-**Installation manuelle de secours** — Extrais [discovery-0.9.3.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.3/discovery-0.9.3.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
+**Installation manuelle de secours** — Extrais [discovery-0.9.4.zip](https://github.com/NewLouwa/StashDiscovery/releases/download/v0.9.4/discovery-0.9.4.zip) directement dans `config/plugins/discovery/`, recharge les plugins puis le navigateur. Pour passer d’une installation manuelle au gestionnaire, sauvegarde et déplace d’abord le dossier manuel hors du répertoire des plugins. Laisse le journal en place. Conserve le même identifiant et évite les doublons.
 
 L’enregistrement des sessions nécessite `python3` avec le module standard sqlite3 sur le serveur Stash. Les deux sont inclus dans l’image Docker officielle Stash v0.32.1 testée. L’enregistrement est désactivé par défaut.
 
@@ -127,4 +135,4 @@ Le passage à la v0.4 recharge les fiches une fois. L’accueil et Discovery syn
 
 Sur trois vidéos synthétiques, vérification du lecteur, des filtres du widget, de la recherche, du français, du maintien des rubriques natives et de la largeur mobile de 390 px. Test séparé de la page Discovery dans Edge avec Stash 0.32.1 et 100 000 fiches SQLite sans fichiers, via GraphQL réel. Premier chargement en 20,01 s. Deux réouvertures avec premières cartes en 1,09 et 0,90 s, synchronisations en 7,60 et 6,87 s. Après ajout, suppression, changement de titre, renommage de tag et lecture, deux fiches détaillées rechargées. Le test de lecture tournait également sur la machine. Ces mesures ne prédisent pas le délai sur un autre serveur.
 
-Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs`.
+Tests de classement avec Node 20 ou ultérieur depuis le dossier du plugin — `node --test tests/ranking.cjs tests/activity.cjs tests/weighted.cjs tests/mixed.cjs tests/rotation.cjs tests/wrapped.cjs tests/os.cjs tests/scene-api.cjs`.

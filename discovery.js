@@ -347,9 +347,47 @@
     });
     return {first,last,mid,counts,changes,totals,bars};
   }
+  function sceneKey(value){
+    if(!["string","number"].includes(typeof value)||!/^[1-9]\d*$/.test(String(value))||
+      !Number.isSafeInteger(Number(value)))throw new TypeError("Invalid scene ID");
+    return String(value);
+  }
+  function sceneLists(rows,p,sceneId,limit=12){
+    const id=sceneKey(sceneId);
+    if(!Number.isInteger(limit)||limit<1||limit>48)throw new RangeError("Expected 1–48 scenes");
+    const seed=rows.find(r=>String(r.id)===id);
+    if(!seed)throw new RangeError("Scene unavailable");
+    const top={...topWeights(rows,p),ratings:ratingWeights(rows,p),boost:oWeights(rows,p)};
+    const near=rank(rows,p,seed,top);
+    const personal=mixedList(rows,p,top).filter(x=>x.score>0&&x.row.id!==seed.id);
+    // Keep similarity order. Reserve space if a small library has overlapping lists.
+    const similar=[],forYou=[],taken=new Set([id]);
+    const candidates=new Set(personal.map(x=>String(x.row.id)));
+    const union=new Set(candidates);
+    for(const entry of near)union.add(String(entry.row.id));
+    const reserve=Math.min(limit,Math.floor(union.size/2));
+    const add=(list,entry)=>{
+      const key=String(entry.row.id);
+      if(taken.has(key))return;
+      taken.add(key);
+      list.push({id:key,score:entry.score});
+    };
+    for(const entry of near){
+      const key=String(entry.row.id);
+      if(candidates.has(key)&&candidates.size<=reserve&&union.size>1)continue;
+      candidates.delete(key);
+      add(similar,entry);
+      if(similar.length===limit)break;
+    }
+    for(const entry of personal){
+      add(forYou,entry);
+      if(forYou.length===limit)break;
+    }
+    return {sceneId:id,similar,forYou};
+  }
   const api = globalThis.PluginApi;
   if (!api) {
-    if (typeof module !== "undefined") module.exports={qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
+    if (typeof module !== "undefined") module.exports={sceneLists,qualified,gateActivity,allocate,rank,topWeights,mixedList,draw,coverage,signalFor,recapTop,timeline,oWeights,oStats,ratingWeights,ratingSignal};
     return;
   }
   function attachTracker(event){
@@ -971,12 +1009,49 @@
           url:route+"?"+new URLSearchParams({[kind]:active.x.id})
         }})));
   }
+  const sceneClaims=new Map();
+  const notifyClaims=()=>window.dispatchEvent(new Event("stash-discovery:claims"));
+  function claimScenePage(sceneId){
+    const id=sceneKey(sceneId);
+    if(sceneClaims.has(id))throw new Error("Scene page already claimed");
+    const token={};
+    sceneClaims.set(id,token);
+    notifyClaims();
+    return ()=>{
+      if(sceneClaims.get(id)!==token)return;
+      sceneClaims.delete(id);
+      notifyClaims();
+    };
+  }
+  async function getSceneRecommendations(sceneId,{limit=12,signal=new AbortController().signal}={}){
+    const id=sceneKey(sceneId);
+    if(!Number.isInteger(limit)||limit<1||limit>48)throw new RangeError("Expected 1–48 scenes");
+    signal.throwIfAborted();
+    const data=await library(signal,()=>{},()=>{},false);
+    signal.throwIfAborted();
+    const state=read(),p=state.profiles[state.index];
+    return sceneLists(data.rows,{...p,history:data.history&&p.history,unseen:data.history&&p.unseen},id,limit);
+  }
+  globalThis.StashDiscovery=Object.freeze({version:1,getSceneRecommendations,claimScenePage});
+  const notifyProfile=()=>window.dispatchEvent(new Event("stash-discovery:profile"));
+  window.addEventListener("storage",e=>{if(!e.key||e.key===key)notifyProfile()});
+  window.dispatchEvent(new Event("stash-discovery:ready"));
   class RelatedBoundary extends api.React.Component {
     state={failed:false};
     static getDerivedStateFromError(){return {failed:true}}
     render(){return this.state.failed?null:this.props.children}
   }
   function RelatedScenes({id}){
+    const [claimed,setClaimed]=useState(()=>sceneClaims.has(id));
+    useEffect(()=>{
+      const sync=()=>setClaimed(sceneClaims.has(id));
+      window.addEventListener("stash-discovery:claims",sync);
+      sync();
+      return ()=>window.removeEventListener("stash-discovery:claims",sync);
+    },[id]);
+    return claimed?null:h(NativeRelatedScenes,{id});
+  }
+  function NativeRelatedScenes({id}){
     const [state,setState]=useState(read);
     const p=state.profiles[state.index],t=tr(state.lang);
     const [data,setData]=useState(null),[failed,fail]=useState(false);
@@ -993,7 +1068,7 @@
     },[]);
     useEffect(()=>{
       setData(null);fail(false);more(12);
-      if(!p.sceneRelated)return;
+      if(!p.sceneRelated||sceneClaims.has(id))return;
       const c=new AbortController();
       const start=()=>library(c.signal,()=>{},()=>{},false).then(d=>{
         if(!c.signal.aborted)setData(d);
@@ -1036,7 +1111,7 @@
     function update(change){
       const next={...state,...change};
       set(next);reset();
-      try {localStorage.setItem(key,JSON.stringify(next));save(true)} catch {save(false)}
+      try {localStorage.setItem(key,JSON.stringify(next));save(true);notifyProfile()} catch {save(false)}
       window.dispatchEvent(new Event("discovery-language"));
     }
     const edit=change=>update({profiles:profiles.map((x,i)=>i===index?{...x,...change}:x)});
